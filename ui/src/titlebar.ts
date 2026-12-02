@@ -25,4 +25,3 @@ export const TitleBar: DefineComponent<{ tag?: string; height?: string; inset?: 
     }, slots.default?.())
   },
 })
-

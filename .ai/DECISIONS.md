@@ -61,6 +61,7 @@ and the optional `tabler-vue`; nothing imports the last at runtime or in types. 
 matches its contract structurally; a consumer's typecheck proves the match. It ships no component
 that tabler-vue owns.
 
-The package builds with `tsc` on install through `prepare`, so a consumer's pnpm must allow that build.
+The package builds with `tsc` on install through `prepare`, so a consumer's pnpm must allow that build
+(an `allowBuilds` entry keyed by the tag commit's archive URL; `ui/README.md` gives it).
 It is consumed as a git dependency at its tag `awna-app-ui-vX.Y.Z`, never published to a registry.
 A consumer that wants a fixed build should pin the tag's commit rather than its name, since a tag can move.

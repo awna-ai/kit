@@ -52,7 +52,7 @@ Install the Tauri + Vue helpers at their package tag:
 pnpm add 'github:awna-ai/kit#awna-app-ui-v0.1.0&path:/ui'
 ```
 
-See [ui/README.md](ui/README.md) for usage and the build approval pnpm asks for: the git dependency
+See [ui/README.md](ui/README.md) for usage and the `allowBuilds` entry pnpm needs: the git dependency
 runs `prepare` to build its JavaScript and declarations on install. `tabler-vue` is an optional peer;
 the helpers import nothing from it at runtime or in types. Theme storage matches its contract
 structurally, checked by the consumer's typecheck:
