@@ -71,4 +71,15 @@ if [ "$rust_ready" -eq 1 ]; then
     gate_step --contract --always 'bash scripts/deps-check.sh'
 fi
 
+ui_ready=1
+for tool in node pnpm; do
+    if ! gate_require "$tool" 'the ui checks'; then ui_ready=0; break; fi
+done
+if [ "$ui_ready" -eq 1 ]; then
+    gate_step 'pnpm -C ui install --frozen-lockfile'
+    gate_step 'pnpm -C ui typecheck'
+    gate_step 'pnpm -C ui test'
+    gate_step 'pnpm -C ui build'
+fi
+
 gate_run

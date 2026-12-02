@@ -52,3 +52,15 @@ D4. It holds types and traits only; a store that needs a database client lives i
 database crate. Its CLI is how a tool that must not link a database reaches the store. With no TLS, it connects only
 to this machine (loopback or a Unix socket); a remote server is reached through a tunnel. It is not on the
 no-network list.
+
+## D9: awna-app-ui, the npm package in ui/
+
+`awna-app-ui` is TypeScript only for now. The Rust half (one IPC error type with generated bindings)
+waits until a consumer asks for it and would be its own package. Its peers are `vue`, `@tauri-apps/api`
+and the optional `tabler-vue`; nothing imports the last at runtime or in types. Theme storage
+matches its contract structurally; a consumer's typecheck proves the match. It ships no component
+that tabler-vue owns.
+
+The package builds with `tsc` on install through `prepare`, so a consumer's pnpm must allow that build.
+It is consumed as a git dependency at its tag `awna-app-ui-vX.Y.Z`, never published to a registry.
+A consumer that wants a fixed build should pin the tag's commit rather than its name, since a tag can move.

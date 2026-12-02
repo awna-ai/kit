@@ -69,6 +69,16 @@ if [ "$1" = "${FAIL_COMMAND:-}" ] || { [ "$1" = +1.99.0 ] && [ "${FAIL_COMMAND:-
 fi
 exit "${CARGO_STATUS:-0}"
 STUB
+    cat > "$repo/bin/node" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+    cat > "$repo/bin/pnpm" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$PNPM_LOG"
+if [ "$3" = "${FAIL_COMMAND:-}" ]; then exit 101; fi
+exit "${PNPM_STATUS:-0}"
+STUB
     cat > "$repo/bin/rustup" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = toolchain ]; then
@@ -77,9 +87,9 @@ else
     printf 'rustfmt\n%s\n' "${STUB_COMPONENT:-clippy}"
 fi
 STUB
-    chmod +x "$repo/bin/shellcheck" "$repo/bin/gitleaks" "$repo/bin/cargo" "$repo/bin/rustup"
-    unset KIT_STRICT TERM_STATUS DEPS_STATUS STUB_VERSION STUB_COMPONENT CARGO_STATUS SHELL_STATUS SECRET_STATUS FAIL_COMMAND
-    export CARGO_LOG="$repo/cargo-args"
+    chmod +x "$repo/bin/shellcheck" "$repo/bin/gitleaks" "$repo/bin/cargo" "$repo/bin/rustup" "$repo/bin/node" "$repo/bin/pnpm"
+    unset KIT_STRICT TERM_STATUS DEPS_STATUS STUB_VERSION STUB_COMPONENT CARGO_STATUS SHELL_STATUS SECRET_STATUS FAIL_COMMAND PNPM_STATUS
+    export CARGO_LOG="$repo/cargo-args" PNPM_LOG="$repo/pnpm-args"
 }
 
 expect() {
@@ -271,11 +281,42 @@ done
 
 new_case
 gate_args=(--list)
-expect list 0 'shellcheck scripts/*.sh tests/*.sh gate/*.sh' 'bash scripts/deps-check.sh'
-if [ -s "$CARGO_LOG" ]; then
+expect list 0 'shellcheck scripts/*.sh tests/*.sh gate/*.sh' 'pnpm -C ui build'
+expect list-deps 0 'bash scripts/deps-check.sh'
+for command in 'install --frozen-lockfile' typecheck test build; do
+    expect "list-ui-$command" 0 "pnpm -C ui $command"
+done
+if [ -s "$CARGO_LOG" ] || [ -s "$PNPM_LOG" ]; then
     printf 'ci_local_test: FAIL list: commands ran\n'
     failed=1
 fi
+
+gate_args=()
+for tool in node pnpm; do
+    new_case
+    rm "$repo/bin/$tool"
+    export KIT_STRICT=1
+    expect "strict-missing-$tool" 75 "$tool is missing on this host"
+    unset KIT_STRICT
+    expect "missing-$tool" 0 'skipping the ui checks' 'ci-local: all passed, 1 skipped'
+    if [ -s "$PNPM_LOG" ]; then
+        printf 'ci_local_test: FAIL missing-%s: ui commands ran\n' "$tool"
+        failed=1
+    fi
+done
+
+new_case
+rm "$repo/bin/cargo"
+export FAIL_COMMAND=test
+expect ui-test-failed 1 'pnpm -C ui test'
+if ! grep -qx -- '-C ui build' "$PNPM_LOG"; then
+    printf 'ci_local_test: FAIL ui-test-failed: build did not run\n'
+    failed=1
+fi
+
+new_case
+export PNPM_STATUS=1
+expect ui-failed 1 'pnpm -C ui install --frozen-lockfile'
 
 for tier in full land; do
     new_case
@@ -308,7 +349,7 @@ if [ "$map_status" -ne 0 ] || [ "$map_output" != 'ci-local: map ok' ]; then
     failed=1
 fi
 
-for changed in README.md gate/README.md Cargo.lock tests/a_test.sh gate/.cargo/config.toml .ai/.cargo/config.toml docs/settings.md ignored/.cargo/config.toml; do
+for changed in ui/src/example.ts README.md gate/README.md Cargo.lock tests/a_test.sh gate/.cargo/config.toml .ai/.cargo/config.toml docs/settings.md ignored/.cargo/config.toml; do
     new_case
     mkdir "$repo/tests"
     printf 'exit 0\n' > "$repo/tests/a_test.sh"
@@ -332,6 +373,10 @@ for changed in README.md gate/README.md Cargo.lock tests/a_test.sh gate/.cargo/c
             'cargo fmt --all --check' 'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings' \
             'cargo test --workspace --all-features --locked' 'cargo +1.99.0 check --workspace --all-targets --all-features --locked' \
             'bash scripts/deps-check.sh')
+    elif [ "$changed" = ui/src/example.ts ]; then
+        wanted=$(printf '%s\n' 'bash scripts/term-check.sh' 'bash scripts/secret-scan.sh' \
+            'bash scripts/deps-check.sh' 'pnpm -C ui install --frozen-lockfile' \
+            'pnpm -C ui typecheck' 'pnpm -C ui test' 'pnpm -C ui build')
     elif [ "$changed" = README.md ]; then
         wanted=$(printf '%s\n' 'bash tests/gate_vendor_test.sh' \
             'bash scripts/term-check.sh' 'bash scripts/secret-scan.sh' 'bash scripts/deps-check.sh')

@@ -10,6 +10,9 @@ Cargo.toml                  cargo *
 Cargo.lock                  cargo *
 rust-toolchain.toml         cargo *
 
+# The npm package.
+ui/*                        pnpm *
+
 # The gate library and the gate.
 gate/*.sh                   shellcheck *
 gate/*.sh                   bash tests/gate_vendor_test.sh

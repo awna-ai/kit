@@ -16,6 +16,7 @@ crates/awna-keystore   credential store
 crates/awna-launch     launchd and systemd user units
 crates/awna-intake     intake item types, status machine and store traits (no I/O)
 crates/awna-intake-pg  Postgres store, schema and CLI for awna-intake items
+ui/                    awna-app-ui: TypeScript helpers for Tauri + Vue, built with tsc
 gate/                  awna-gate: the sourced bash library the gate is built on (lib.sh), its scanners
                        (term-check.sh, secret-scan.sh), vendor.sh, VERSION, CHANGELOG.md, README.md
 scripts/ci-local.sh    the gate
@@ -31,6 +32,7 @@ tests/*_test.sh        the scripts' own tests
 | Task | Command |
 | --- | --- |
 | The whole gate | `KIT_STRICT=1 bash scripts/ci-local.sh` |
+| The npm package | `pnpm -C ui test && pnpm -C ui build` |
 | One package's tests | `cargo test -p awna-run --locked` |
 | Lint | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` |
 | Format | `cargo fmt --all` |
@@ -39,6 +41,8 @@ tests/*_test.sh        the scripts' own tests
 | The gate's steps, run none | `bash scripts/ci-local.sh --list` |
 | Only the steps a change needs | `bash scripts/ci-local.sh --tier touched` |
 | Check the touched map | `bash scripts/ci-local.sh --check-map` |
+
+The gate's ui checks need `node` and `pnpm`.
 
 ## The gate's exit codes
 

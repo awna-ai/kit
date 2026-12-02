@@ -14,6 +14,7 @@ repository itself, a private term or a secret published in public history.
 
 | Boundary | What crosses it | Control that holds today | Proven how |
 | --- | --- | --- | --- |
+| Command results → `awna-app-ui` | command results, rejections, call events, mock entries and title bar tags | rejections are mapped only when they match the payload shape, else passed through unchanged; the mock hook reads only own properties and fails closed for `mustMock` commands; the title bar allows only `header`, `div`, `nav` and `section`; call events carry only `{ id }`, their names are the caller's and any page script can listen or dispatch them, so they are hints, never trust signals; the error message embeds the command's message text, so render it as text, never as HTML; the e2e hook is safe only when the e2e build is never shipped | `ui/test/` |
 | Contributor → public `main` | code, messages, tags, ref names | the gate: term check over every object, message and ref name; `scripts/secret-scan.sh` runs gitleaks over every ref's history, every reachable object whole (merges, tags, messages included) and the working tree, and refuses a repo-level gitleaks config | `tests/term_check_test.sh`, `tests/secret_scan_test.sh`; the gate before every land |
 | Crate ecosystem → the core packages (`scripts/deps-check.sh`'s list) | dependencies | `scripts/deps-check.sh`: no network client, no `tauri-plugin-*`, no `iroh*` (optional dependencies of dependencies included, through `Cargo.lock`), nothing from outside crates.io and this workspace, no repo-level cargo config; `Cargo.lock` committed, `--locked` everywhere | `tests/deps_check_test.sh` |
 | Consumer → `awna-run` | program, arguments, environment, stdin, output paths | the child leads its own process group and its environment is cleared and rebuilt from the caller's pairs; secret values are held zeroized and never shown by `Debug`, and no `Debug` prints input or output bytes; every group signal is sent while the leader is still unreaped, never to the caller's own group or to pid 0 or 1; a failed signal falls back to the leader and a bounded wait; files are opened without following a final link and without blocking, must be regular, and outputs must be the user's own, single-linked and private (0600) | `crates/awna-run/tests/`, the unit tests in its `lib.rs`, a security review and an independent verification before release |
@@ -61,6 +62,7 @@ names anything but `unix:` sockets is refused, since the D-Bus library can also 
 ## Supply chain
 
 - Lockfile committed and every cargo step runs `--locked`: yes.
+- `ui/pnpm-lock.yaml` is committed, holds only npm registry packages, allows no install script, and is installed with `--frozen-lockfile`; the package's own `prepare` runs `tsc` on a consumer's install.
 - GitHub Actions: none; the gate runs locally before each land.
 - Dependencies: crates.io and this workspace only, checked by `scripts/deps-check.sh`. `awna-agents` takes `serde_json`,
   which builds `itoa`, `memchr`, `serde_core` and `zmij`; `Cargo.lock` also lists crates `serde_json`
