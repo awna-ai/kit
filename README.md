@@ -49,13 +49,12 @@ since whoever can edit the copy can also edit or delete its `PIN`.
 Install the Tauri + Vue helpers at their package tag:
 
 ```sh
-pnpm add 'github:awna-ai/kit#awna-app-ui-v0.1.0&path:/ui'
+pnpm add 'github:awna-ai/kit#awna-app-ui-v0.1.1&path:/ui'
 ```
 
-See [ui/README.md](ui/README.md) for usage and the `allowBuilds` entry pnpm needs: the git dependency
-runs `prepare` to build its JavaScript and declarations on install. `tabler-vue` is an optional peer;
-the helpers import nothing from it at runtime or in types. Theme storage matches its contract
-structurally, checked by the consumer's typecheck:
+See [ui/README.md](ui/README.md) for usage. The tag ships its built `dist/`, so the install builds
+nothing. `tabler-vue` is an optional peer; the helpers import nothing from it at runtime or in types.
+Theme storage matches its contract structurally, checked by the consumer's typecheck:
 
 ```ts
 import { createTheme } from 'tabler-vue'

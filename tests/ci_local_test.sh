@@ -39,6 +39,10 @@ STUB
 echo 'deps-check: 4 packages clean'
 exit "${DEPS_STATUS:-0}"
 STUB
+    cat > "$repo/scripts/ui-dist-check.sh" <<'STUB'
+echo 'ui-dist-check: ran' >> "$UI_DIST_LOG"
+exit "${UI_DIST_STATUS:-0}"
+STUB
     cat > "$repo/scripts/secret-scan.sh" <<'STUB'
 if ! command -v gitleaks > /dev/null 2>&1; then
     if [ "${KIT_STRICT:-}" = 1 ]; then
@@ -88,8 +92,8 @@ else
 fi
 STUB
     chmod +x "$repo/bin/shellcheck" "$repo/bin/gitleaks" "$repo/bin/cargo" "$repo/bin/rustup" "$repo/bin/node" "$repo/bin/pnpm"
-    unset KIT_STRICT TERM_STATUS DEPS_STATUS STUB_VERSION STUB_COMPONENT CARGO_STATUS SHELL_STATUS SECRET_STATUS FAIL_COMMAND PNPM_STATUS
-    export CARGO_LOG="$repo/cargo-args" PNPM_LOG="$repo/pnpm-args"
+    unset KIT_STRICT TERM_STATUS DEPS_STATUS STUB_VERSION STUB_COMPONENT CARGO_STATUS SHELL_STATUS SECRET_STATUS FAIL_COMMAND PNPM_STATUS UI_DIST_STATUS
+    export CARGO_LOG="$repo/cargo-args" PNPM_LOG="$repo/pnpm-args" UI_DIST_LOG="$repo/ui-dist-log"
 }
 
 expect() {
@@ -281,12 +285,18 @@ done
 
 new_case
 gate_args=(--list)
-expect list 0 'shellcheck scripts/*.sh tests/*.sh gate/*.sh' 'pnpm -C ui build'
+expect list 0 'shellcheck scripts/*.sh tests/*.sh gate/*.sh' 'bash scripts/ui-dist-check.sh'
 expect list-deps 0 'bash scripts/deps-check.sh'
-for command in 'install --frozen-lockfile' typecheck test build; do
+for command in 'install --frozen-lockfile' typecheck test; do
     expect "list-ui-$command" 0 "pnpm -C ui $command"
 done
-if [ -s "$CARGO_LOG" ] || [ -s "$PNPM_LOG" ]; then
+expect list-ui-dist 0 'bash scripts/ui-dist-check.sh'
+list_output=$(PATH="$repo/bin" bash "$repo/scripts/ci-local.sh" --list)
+if printf '%s\n' "$list_output" | grep -F -q 'pnpm -C ui build'; then
+    printf 'ci_local_test: FAIL list: obsolete build step present\n'
+    failed=1
+fi
+if [ -s "$CARGO_LOG" ] || [ -s "$PNPM_LOG" ] || [ -s "$UI_DIST_LOG" ]; then
     printf 'ci_local_test: FAIL list: commands ran\n'
     failed=1
 fi
@@ -309,10 +319,14 @@ new_case
 rm "$repo/bin/cargo"
 export FAIL_COMMAND=test
 expect ui-test-failed 1 'pnpm -C ui test'
-if ! grep -qx -- '-C ui build' "$PNPM_LOG"; then
-    printf 'ci_local_test: FAIL ui-test-failed: build did not run\n'
+if ! grep -qx 'ui-dist-check: ran' "$UI_DIST_LOG"; then
+    printf 'ci_local_test: FAIL ui-test-failed: dist check did not run\n'
     failed=1
 fi
+
+new_case
+export UI_DIST_STATUS=1
+expect ui-dist-failed 1 'bash scripts/ui-dist-check.sh'
 
 new_case
 export PNPM_STATUS=1
@@ -349,12 +363,12 @@ if [ "$map_status" -ne 0 ] || [ "$map_output" != 'ci-local: map ok' ]; then
     failed=1
 fi
 
-for changed in ui/src/example.ts README.md gate/README.md Cargo.lock tests/a_test.sh gate/.cargo/config.toml .ai/.cargo/config.toml docs/settings.md ignored/.cargo/config.toml; do
+for changed in ui/src/example.ts ui/pnpm-lock.yaml scripts/ui-dist-check.sh tests/ui_dist_check_test.sh README.md gate/README.md Cargo.lock tests/a_test.sh gate/.cargo/config.toml .ai/.cargo/config.toml docs/settings.md ignored/.cargo/config.toml; do
     new_case
     mkdir "$repo/tests"
     printf 'exit 0\n' > "$repo/tests/a_test.sh"
     # Register every test label named by the map, without running those tests.
-    for test_name in gate_lib gate_workflow gate_scanners gate_vendor gate_verify_main ci_local term_check secret_scan deps_check; do
+    for test_name in gate_lib gate_workflow gate_scanners gate_vendor gate_verify_main ci_local term_check secret_scan deps_check ui_dist_check; do
         printf 'exit 0\n' > "$repo/tests/${test_name}_test.sh"
     done
     if [ -f "$root/scripts/ci-touched.map" ]; then cp "$root/scripts/ci-touched.map" "$repo/scripts/"; fi
@@ -373,10 +387,18 @@ for changed in ui/src/example.ts README.md gate/README.md Cargo.lock tests/a_tes
             'cargo fmt --all --check' 'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings' \
             'cargo test --workspace --all-features --locked' 'cargo +1.99.0 check --workspace --all-targets --all-features --locked' \
             'bash scripts/deps-check.sh')
-    elif [ "$changed" = ui/src/example.ts ]; then
+    elif [ "$changed" = ui/src/example.ts ] || [ "$changed" = ui/pnpm-lock.yaml ]; then
         wanted=$(printf '%s\n' 'bash scripts/term-check.sh' 'bash scripts/secret-scan.sh' \
             'bash scripts/deps-check.sh' 'pnpm -C ui install --frozen-lockfile' \
-            'pnpm -C ui typecheck' 'pnpm -C ui test' 'pnpm -C ui build')
+            'pnpm -C ui typecheck' 'pnpm -C ui test' 'bash scripts/ui-dist-check.sh')
+    elif [ "$changed" = scripts/ui-dist-check.sh ]; then
+        wanted=$(printf '%s\n' 'shellcheck scripts/*.sh tests/*.sh gate/*.sh' \
+            'bash tests/ui_dist_check_test.sh' 'bash scripts/term-check.sh' \
+            'bash scripts/secret-scan.sh' 'bash scripts/deps-check.sh' 'bash scripts/ui-dist-check.sh')
+    elif [ "$changed" = tests/ui_dist_check_test.sh ]; then
+        wanted=$(printf '%s\n' 'shellcheck scripts/*.sh tests/*.sh gate/*.sh' \
+            'bash tests/ui_dist_check_test.sh' 'bash scripts/term-check.sh' \
+            'bash scripts/secret-scan.sh' 'bash scripts/deps-check.sh')
     elif [ "$changed" = README.md ]; then
         wanted=$(printf '%s\n' 'bash tests/gate_vendor_test.sh' \
             'bash scripts/term-check.sh' 'bash scripts/secret-scan.sh' 'bash scripts/deps-check.sh')
@@ -408,7 +430,7 @@ done
 
 new_case
 mkdir "$repo/tests"
-for test_name in gate_lib gate_workflow gate_scanners gate_vendor gate_verify_main ci_local term_check secret_scan deps_check; do
+for test_name in gate_lib gate_workflow gate_scanners gate_vendor gate_verify_main ci_local term_check secret_scan deps_check ui_dist_check; do
     printf 'exit 0\n' > "$repo/tests/${test_name}_test.sh"
 done
 cp "$root/scripts/ci-touched.map" "$repo/scripts/"

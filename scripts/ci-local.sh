@@ -79,7 +79,7 @@ if [ "$ui_ready" -eq 1 ]; then
     gate_step 'pnpm -C ui install --frozen-lockfile'
     gate_step 'pnpm -C ui typecheck'
     gate_step 'pnpm -C ui test'
-    gate_step 'pnpm -C ui build'
+    gate_step 'bash scripts/ui-dist-check.sh'
 fi
 
 gate_run

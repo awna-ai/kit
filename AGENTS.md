@@ -19,5 +19,7 @@ Gotchas, before anything else:
   it to `scripts/deps-check.sh`'s list.
 - **Parsing and spawning stay apart** (D3): `awna-agents` holds no process code; `awna-run` holds no agent parsing.
 - **Version ranges, not exact pins** (D5): `libc = "0.2"`, `zeroize = "1"`, and no optional `serde_json` features.
+- **`ui/dist/` is committed** (D9): it is what a consumer installs, with no build step. After a change under `ui/src/`,
+  the ui tsconfigs or the TypeScript version, run `pnpm -C ui build` and commit `ui/dist/`; the gate fails otherwise.
 - **No fixed paths.** Scripts find the repo from their own location.
 - **Exit 75 means "this host can't run the gate"** (D6), never green: try another host.

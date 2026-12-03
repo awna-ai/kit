@@ -61,7 +61,12 @@ and the optional `tabler-vue`; nothing imports the last at runtime or in types. 
 matches its contract structurally; a consumer's typecheck proves the match. It ships no component
 that tabler-vue owns.
 
-The package builds with `tsc` on install through `prepare`, so a consumer's pnpm must allow that build
-(an `allowBuilds` entry keyed by the tag commit's archive URL; `ui/README.md` gives it).
+The built `dist/` is committed and is what a consumer installs. The package has no `prepare` or
+other install-time script, so a consumer's install runs nothing and fetches no build tools (a git
+dependency with `prepare` was built by pnpm through an unpinned `npm install`, because the lockfile
+is not at the repo root). The gate's `scripts/ui-dist-check.sh` rebuilds `dist/` into a scratch
+directory and fails when the committed copy differs, and when `ui/dist` is not committed exactly as
+built (uncommitted, untracked or ignored files, a symlink or an executable file), so a commit that
+passes the gate carries the output of its own source.
 It is consumed as a git dependency at its tag `awna-app-ui-vX.Y.Z`, never published to a registry.
 A consumer that wants a fixed build should pin the tag's commit rather than its name, since a tag can move.

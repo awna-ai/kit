@@ -7,24 +7,14 @@ that tabler-vue already owns.
 ## Install
 
 ```sh
-pnpm add 'github:awna-ai/kit#awna-app-ui-v0.1.0&path:/ui'
+pnpm add 'github:awna-ai/kit#awna-app-ui-v0.1.1&path:/ui'
 ```
 
 Install the peers `vue` (^3.5) and `@tauri-apps/api` (^2) in the app. `tabler-vue`
-(>=0.1.0 <0.2) is an optional peer. This git dependency builds ESM JavaScript and declarations with
-`tsc` through `prepare` on install. pnpm refuses to prepare a git dependency that is not on the
-app's `allowBuilds` list, and an install that skips `prepare` has no `dist/` to import. The key is
-the package name, `@`, and the archive URL of the tag's full commit, with the package path:
-
-```yaml
-# pnpm-workspace.yaml
-allowBuilds:
-  'awna-app-ui@https://codeload.github.com/awna-ai/kit/tar.gz/<full commit of the tag>#path:/ui': true
-```
-
-`git ls-remote https://github.com/awna-ai/kit 'awna-app-ui-v0.1.0^{}'` prints that commit (the `^{}`
-asks for the commit an annotated tag points at). The package is consumed at its git tag, never from
-a registry.
+(>=0.1.0 <0.2) is an optional peer. The tag carries the built ESM JavaScript and declarations in
+`dist/`, so the install runs no script and pnpm needs no `allowBuilds` entry for it. A consumer
+that wants a fixed build should pin the tag's commit rather than its name, since a tag can move.
+The package is consumed at its git tag, never from a registry.
 
 ## Command calls and errors
 

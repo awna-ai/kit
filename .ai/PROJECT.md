@@ -32,7 +32,8 @@ tests/*_test.sh        the scripts' own tests
 | Task | Command |
 | --- | --- |
 | The whole gate | `KIT_STRICT=1 bash scripts/ci-local.sh` |
-| The npm package | `pnpm -C ui test && pnpm -C ui build` |
+| The npm package | `pnpm -C ui test && pnpm -C ui build`, then commit `ui/dist` |
+| The ui dist check alone | `bash scripts/ui-dist-check.sh` |
 | One package's tests | `cargo test -p awna-run --locked` |
 | Lint | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` |
 | Format | `cargo fmt --all` |

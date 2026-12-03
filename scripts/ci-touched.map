@@ -12,6 +12,7 @@ rust-toolchain.toml         cargo *
 
 # The npm package.
 ui/*                        pnpm *
+ui/*                        bash scripts/ui-dist-check.sh
 
 # The gate library and the gate.
 gate/*.sh                   shellcheck *
@@ -34,6 +35,8 @@ scripts/ci-local.sh         bash tests/ci_local_test.sh
 scripts/term-check.sh       bash tests/term_check_test.sh
 scripts/secret-scan.sh      bash tests/secret_scan_test.sh
 scripts/deps-check.sh       bash tests/deps_check_test.sh
+scripts/ui-dist-check.sh    bash tests/ui_dist_check_test.sh
+tests/ui_dist_check_test.sh bash tests/ui_dist_check_test.sh
 tests/*.sh                  shellcheck *
 
 # Prose and settings: the scanners, which every change runs, are enough.

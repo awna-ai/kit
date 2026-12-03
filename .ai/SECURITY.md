@@ -62,7 +62,7 @@ names anything but `unix:` sockets is refused, since the D-Bus library can also 
 ## Supply chain
 
 - Lockfile committed and every cargo step runs `--locked`: yes.
-- `ui/pnpm-lock.yaml` is committed, holds only npm registry packages, allows no install script, and is installed with `--frozen-lockfile`; the package's own `prepare` runs `tsc` on a consumer's install.
+- `ui/pnpm-lock.yaml` is committed, holds only npm registry packages, allows no install script, and is installed with `--frozen-lockfile`; the package has no install-time script; the gate checks that its committed `dist/` is clean, holds only regular files, and equals a fresh build.
 - GitHub Actions: none; the gate runs locally before each land.
 - Dependencies: crates.io and this workspace only, checked by `scripts/deps-check.sh`. `awna-agents` takes `serde_json`,
   which builds `itoa`, `memchr`, `serde_core` and `zmij`; `Cargo.lock` also lists crates `serde_json`
