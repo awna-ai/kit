@@ -1,6 +1,6 @@
 [package]
 name = "awna-run"
-version = "0.1.0"
+version = "0.1.1"
 description = "A process supervisor for agent child processes: own process group, a rebuilt environment, bounded output, timeouts and group kill."
 edition.workspace = true
 rust-version.workspace = true
@@ -9,5 +9,5 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-libc = "0.2"
+libc = "0.2.191"
 zeroize = "1"

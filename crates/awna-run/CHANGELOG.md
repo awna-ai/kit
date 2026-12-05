@@ -2,6 +2,11 @@
 
 This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` (for example `awna-run-v0.1.0`).
 
+## 0.1.1 - 2026-12-05
+
+- Require `libc` 0.2.191 or later, the first release that defines `F_SETNOSIGPIPE` for Apple targets. With an
+  older `libc`, the crate did not build on macOS.
+
 ## 0.1.0 - 2026-11-23
 
 - The supervisor `run`: one child in its own process group, with an environment rebuilt from the caller's pairs;
