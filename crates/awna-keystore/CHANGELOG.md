@@ -4,8 +4,8 @@ This package is versioned on its own. Its releases are tagged `awna-keystore-vX.
 
 ## 0.2.0 - 2026-12-05
 
-- The macOS store takes any token value whose whole `security -i` line fits 4,000 bytes (about 3,700 to 3,900 bytes
-  of value, by the item's names), where it refused one over 3,072 bytes before.
+- The macOS store takes any token value whose whole `security -i` line fits 4,000 bytes (3,764 to 3,953 bytes of
+  value, by the length of the item's names), where it refused one over 3,072 bytes before.
 - `SecurityCli::MAX_LINE` is public.
 - The Windows (1,280 characters), Linux and memory stores keep `MAX_SECRET` (3,072 bytes).
 

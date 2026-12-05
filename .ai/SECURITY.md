@@ -105,3 +105,5 @@ names anything but `unix:` sockets is refused, since the D-Bus library can also 
   dependency under supply chain.
 - 2026-11-24: `awna-gate` 0.1.0: the vendored copy's boundary (the tag, the copy and its pin), and `gate/*.sh` among the
   entry points.
+- 2026-12-05: `awna-keystore` 0.2.0: its boundary row. The macOS value is bounded by the 4,000-byte `security -i` line,
+  no longer by `MAX_SECRET`.

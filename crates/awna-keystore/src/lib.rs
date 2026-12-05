@@ -11,7 +11,8 @@
 //! - The macOS `security` program runs with no timeout, so a locked keychain can keep a call waiting on its prompt.
 //! - Values are wiped where this crate holds them, but the standard library's output buffer and the Windows and
 //!   Linux stores may keep copies this crate cannot reach.
-//! - `find` returns any non-empty text; a caller that needs the token rule checks [`storable`] itself.
+//! - `find` returns any non-empty text; a caller that needs the token rule checks [`storable`] itself. A value the
+//!   macOS store holds can be longer than [`MAX_SECRET`], and [`storable`] refuses such a value on its length alone.
 //! - The Windows store has no label; the Linux store needs a running Secret Service, else [`Error::NoStore`].
 //! - On Linux, [`system()`] also returns [`Error::NoStore`] when `DBUS_SESSION_BUS_ADDRESS` names anything but
 //!   `unix:` sockets, so the store is never reached over a TCP address or through a program.
