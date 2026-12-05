@@ -2,7 +2,9 @@
 //!
 //! [`system()`] opens this computer's store: the macOS keychain through `/usr/bin/security`, the Windows Credential
 //! Manager, or the Linux Secret Service. [`MemoryStore`] keeps values in memory only. Every store refuses a value
-//! [`storable`] rejects and reads each write back before it reports success.
+//! outside the token characters and reads each write back before it reports success. The Windows, Linux and memory
+//! stores also refuse a value over [`MAX_SECRET`]; the macOS store refuses one whose `security -i` line is over
+//! `SecurityCli::MAX_LINE`.
 //!
 //! # Limits
 //!

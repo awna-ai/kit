@@ -271,11 +271,31 @@ fn a_missing_program_is_a_sanitized_failure_for_every_operation() {
 }
 
 #[test]
+fn a_value_over_max_secret_stores_when_its_line_fits() {
+    let f = Fixture::new();
+    let value = Secret::new("a".repeat(MAX_SECRET + 1));
+    f.set("find.out", value.expose());
+    assert_eq!(f.store.store(&item(), &value), Ok(()));
+    assert_eq!(
+        f.read("stdin.log"),
+        format!(
+            "add-generic-password -U -s {} -a {} -l \"{}\" -w \"{}\"\n",
+            item().service(),
+            item().account(),
+            item().label(),
+            value.expose()
+        )
+    );
+}
+
+#[test]
 fn maximum_value_and_fields_reach_stdin_whole() {
     let f = Fixture::new();
     let field = "a".repeat(64);
     let item = Item::new(&field, &field, &field).unwrap();
-    let value = Secret::new("a".repeat(MAX_SECRET));
+    let overhead =
+        format!("add-generic-password -U -s {field} -a {field} -l \"{field}\" -w \"\"\n").len();
+    let value = Secret::new("a".repeat(SecurityCli::MAX_LINE - overhead));
     f.set("find.out", value.expose());
     assert_eq!(f.store.store(&item, &value), Ok(()));
     assert_eq!(
@@ -285,9 +305,26 @@ fn maximum_value_and_fields_reach_stdin_whole() {
             value.expose()
         )
     );
-    let too_long = Secret::new("a".repeat(MAX_SECRET + 1));
+    assert_eq!(f.read("stdin.log").len(), SecurityCli::MAX_LINE);
+    let too_long = Secret::new("a".repeat(value.expose().len() + 1));
     fs::remove_file(f.dir.join("argv.log")).unwrap();
     assert_eq!(f.store.store(&item, &too_long), Err(Error::NotStorable));
+    assert!(!f.dir.join("argv.log").exists());
+}
+
+#[test]
+fn a_line_over_max_line_is_refused_before_any_call() {
+    let f = Fixture::new();
+    let item = item();
+    let overhead = format!(
+        "add-generic-password -U -s {} -a {} -l \"{}\" -w \"\"\n",
+        item.service(),
+        item.account(),
+        item.label()
+    )
+    .len();
+    let value = Secret::new("a".repeat(SecurityCli::MAX_LINE + 1 - overhead));
+    assert_eq!(f.store.store(&item, &value), Err(Error::NotStorable));
     assert!(!f.dir.join("argv.log").exists());
 }
 

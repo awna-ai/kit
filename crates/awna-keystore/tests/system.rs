@@ -17,7 +17,7 @@ fn unsupported_unix_reports_no_store() {
 #[test]
 #[ignore = "writes to this computer's keychain; run by hand"]
 fn live_system_round_trip() {
-    use awna_keystore::{Item, MAX_SECRET, Secret, system};
+    use awna_keystore::{Item, Secret, SecurityCli, system};
     let store = system().unwrap();
     let item = Item::new(
         "awna-keystore.live-test",
@@ -44,7 +44,14 @@ fn live_system_round_trip() {
     assert!(store.exists(&item).unwrap());
     store.delete(&item).unwrap();
     assert!(!store.exists(&item).unwrap());
-    let maximum = Secret::new("a".repeat(MAX_SECRET));
+    let overhead = format!(
+        "add-generic-password -U -s {} -a {} -l \"{}\" -w \"\"\n",
+        item.service(),
+        item.account(),
+        item.label()
+    )
+    .len();
+    let maximum = Secret::new("a".repeat(SecurityCli::MAX_LINE - overhead));
     store.store(&item, &maximum).unwrap();
     assert_eq!(
         store.find(&item).unwrap().unwrap().expose(),

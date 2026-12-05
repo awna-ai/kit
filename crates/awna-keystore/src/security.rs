@@ -1,4 +1,4 @@
-use crate::{CredentialStore, Error, Item, MAX_SECRET, Secret, item_name, read_back, storable};
+use crate::{CredentialStore, Error, Item, Secret, item_name, read_back, secret::token};
 use std::{
     ffi::OsString,
     io::Write,
@@ -7,8 +7,6 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const MAX_LINE: usize = 4000;
-
 /// The macOS keychain through a program, available on every Unix for testing.
 #[derive(Debug, Clone)]
 pub struct SecurityCli {
@@ -16,6 +14,9 @@ pub struct SecurityCli {
     home: Option<OsString>,
 }
 impl SecurityCli {
+    /// The longest whole `security -i` line `store` sends, newline included, kept under the program's 4,096-byte line buffer.
+    pub const MAX_LINE: usize = 4000;
+
     /// Uses `/usr/bin/security` and the caller's `HOME`.
     pub fn new() -> SecurityCli {
         Self::with_program("/usr/bin/security", std::env::var_os("HOME"))
@@ -130,12 +131,12 @@ impl CredentialStore for SecurityCli {
         }
     }
     fn store(&self, item: &Item, value: &Secret) -> Result<(), Error> {
-        if !storable(value, MAX_SECRET) {
+        if !token(value) {
             return Err(Error::NotStorable);
         }
         let line = store_line(item, value);
         // `security -i` has a 4096-byte line buffer; longer input can run as separate commands.
-        if line.len() > MAX_LINE {
+        if line.len() > Self::MAX_LINE {
             return Err(Error::NotStorable);
         }
         let mut child = self
@@ -177,6 +178,8 @@ impl CredentialStore for SecurityCli {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MAX_SECRET;
+    const MAX_LINE: usize = SecurityCli::MAX_LINE;
 
     #[test]
     fn longest_store_line_fits_the_program_buffer() {
