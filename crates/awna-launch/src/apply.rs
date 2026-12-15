@@ -420,11 +420,13 @@ pub fn plist_path(units_dir: &Path, label: &str) -> PathBuf {
 
 /// Installs or updates a service and checks its health after loading it.
 /// Linux interval units use a `<label>.service` plus `<label>.timer` pair; apply enables the timer.
+/// On Linux the label owns both names: a `<label>.timer` beside a unit with no timer is deleted.
 ///
 /// `units_dir` is `~/Library/LaunchAgents` for launchd and `~/.config/systemd/user` for systemd user
 /// units. On Linux it must be a directory on the systemd user unit search path, because systemd finds
-/// the unit by name. A unit path there that links to `/dev/null` is a mask: with `keep_disabled` it
-/// counts as disabled and is left as it is, and `remove` never deletes it.
+/// the unit by name. A unit path there that links to `/dev/null`, or an empty file, is a mask: with
+/// `keep_disabled` it counts as disabled and is left as it is, without it `apply` refuses it as
+/// unsafe, and `remove` never deletes it.
 /// The units directory must be absolute and contain no parent components. Existing
 /// unit files, log files, the units directory, and immediate log parents must belong
 /// to the manager's user. The two kinds of directories must also exclude group
@@ -505,9 +507,10 @@ pub fn apply<M: Manager + ?Sized>(
         files.push((path, old_timer.as_deref()));
     }
     let revert = || rollback(manager, &files, loaded, old_primary);
-    let write_files = || -> Result<(), ApplyError> {
+    // `reload` is false when the unit was left loaded and disabled: a failure only restores files.
+    let write_files = |reload: bool| -> Result<(), ApplyError> {
         if let Err(error) = write_unit(&path, bytes) {
-            if loaded && files.iter().any(|(_, bytes)| bytes.is_some()) {
+            if reload && loaded && files.iter().any(|(_, bytes)| bytes.is_some()) {
                 let _ = manager.load(old_primary);
             }
             return Err(error);
@@ -518,7 +521,7 @@ pub fn apply<M: Manager + ?Sized>(
             _ => Ok(()),
         };
         if result.is_err() {
-            revert();
+            rollback(manager, &files, reload && loaded, old_primary);
         }
         result
     };
@@ -531,7 +534,7 @@ pub fn apply<M: Manager + ?Sized>(
                 make_dir(units_dir, 0o700)?;
             }
             prepare_logs(&logs, uid)?;
-            write_files()?;
+            write_files(false)?;
         }
         return Ok(Applied::LeftDisabled);
     }
@@ -544,7 +547,7 @@ pub fn apply<M: Manager + ?Sized>(
     if loaded {
         unload(manager, label, policy.bootout_wait)?;
     }
-    write_files()?;
+    write_files(true)?;
 
     let revert_failed_load = || match manager.state(label) {
         Ok(State::NotLoaded) => revert(),
@@ -582,8 +585,8 @@ pub fn apply<M: Manager + ?Sized>(
 }
 
 /// Unloads a service if needed and removes its unit file.
-/// Linux interval units use a `<label>.service` plus `<label>.timer` pair; both files are deleted. A Linux mask link is left in place
-/// and reported as [`Removed::NotInstalled`].
+/// On Linux both `<label>.service` and `<label>.timer` are deleted. A Linux mask is left in place and
+/// reported as [`Removed::NotInstalled`].
 pub fn remove<M: Manager + ?Sized>(
     manager: &M,
     units_dir: &Path,

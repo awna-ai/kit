@@ -1140,6 +1140,72 @@ fn linux_timer_write_failure_restores_service() {
 }
 
 #[test]
+fn a_failed_timer_write_reloads_only_a_unit_it_unloaded() {
+    for disabled in [false, true] {
+        let scratch = Scratch::new();
+        let mut manager = scratch
+            .manager()
+            .with_platform(Platform::Linux)
+            .with_loaded(LABEL, State::Idle);
+        if disabled {
+            manager = manager.with_disabled(LABEL);
+        }
+        let (units, service) = linux_units(&scratch);
+        fs::write(&service, b"previous").unwrap();
+        let temporary = units.join(format!(
+            ".com.example.alpha.timer.{}.tmp",
+            std::process::id()
+        ));
+        fs::write(temporary, b"occupied").unwrap();
+        let mut unit = unit();
+        unit.run = Run::Interval(60);
+        assert!(matches!(
+            apply(&manager, &units, &unit, &policy(), &mut || true),
+            Err(ApplyError::Io { .. })
+        ));
+        assert_eq!(fs::read(&service).unwrap(), b"previous");
+        let loads: Vec<_> = manager
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, Call::Load(_)))
+            .collect();
+        let expected = if disabled {
+            vec![]
+        } else {
+            vec![Call::Load(service.clone())]
+        };
+        assert_eq!(loads, expected);
+    }
+}
+
+#[test]
+fn a_failed_write_leaves_a_disabled_unit_unloaded() {
+    let scratch = Scratch::new();
+    let manager = scratch
+        .manager()
+        .with_loaded(LABEL, State::Idle)
+        .with_disabled(LABEL);
+    fs::create_dir(scratch.agents()).unwrap();
+    fs::write(scratch.plist(), b"previous").unwrap();
+    let temporary = scratch.agents().join(format!(
+        ".com.example.alpha.plist.{}.tmp",
+        std::process::id()
+    ));
+    fs::write(temporary, b"occupied").unwrap();
+    assert!(matches!(
+        install(&manager, &scratch),
+        Err(ApplyError::Io { .. })
+    ));
+    assert_eq!(fs::read(scratch.plist()).unwrap(), b"previous");
+    assert!(
+        !manager
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::Load(_)))
+    );
+}
+
+#[test]
 fn linux_timer_masks_and_empty_service_prevent_writes() {
     for empty in [true, false] {
         let scratch = Scratch::new();
