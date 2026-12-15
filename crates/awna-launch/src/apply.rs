@@ -1,4 +1,6 @@
-use crate::{Manager, ManagerError, Platform, State, Unit, UnitError, render, valid_label};
+use crate::{
+    Manager, ManagerError, Platform, State, Unit, UnitError, render, render_timer, valid_label,
+};
 use std::fmt;
 use std::fs::{self, DirBuilder, Metadata, OpenOptions};
 use std::io::{self, Write};
@@ -237,6 +239,9 @@ fn missing_logs(unit: &Unit, uid: u32) -> Result<Vec<&Path>, ApplyError> {
                 return Err(ApplyError::Unsafe(parent.into()));
             }
         }
+        if metadata(path)?.is_some_and(|metadata| metadata.is_file() && metadata.nlink() != 1) {
+            return Err(ApplyError::Unsafe(path.into()));
+        }
         if !regular_file(path, uid)? && !missing.contains(&path) {
             missing.push(path);
         }
@@ -298,8 +303,13 @@ fn write_unit(path: &Path, bytes: &[u8]) -> Result<(), ApplyError> {
     result
 }
 
-/// Reports whether a Linux unit path is a mask: a symbolic link to `/dev/null`.
+/// Reports whether a Linux unit path is a mask: an empty file or a link to `/dev/null`.
 fn masked(path: &Path, platform: Platform) -> Result<bool, ApplyError> {
+    if platform == Platform::Linux
+        && metadata(path)?.is_some_and(|metadata| metadata.is_file() && metadata.len() == 0)
+    {
+        return Ok(true);
+    }
     if platform != Platform::Linux
         || !metadata(path)?.is_some_and(|metadata| metadata.file_type().is_symlink())
     {
@@ -365,20 +375,33 @@ fn load(
 
 fn rollback(
     manager: &(impl Manager + ?Sized),
-    path: &Path,
-    current: Option<&[u8]>,
+    files: &[(&Path, Option<&[u8]>)],
     was_loaded: bool,
+    primary: &Path,
 ) -> Rollback {
-    match current {
-        Some(bytes)
-            if write_unit(path, bytes).is_ok()
-                && (!was_loaded || manager.load(path) == Ok(true)) =>
-        {
-            Rollback::Restored
-        }
-        None if delete_unit(path).is_ok() => Rollback::Removed,
-        _ => Rollback::Failed,
+    let mut ok = true;
+    let existed = files.iter().any(|(_, bytes)| bytes.is_some());
+    for (path, bytes) in files {
+        ok &= match bytes {
+            Some(bytes) => write_unit(path, bytes).is_ok(),
+            None => delete_unit(path).is_ok(),
+        };
     }
+    if ok && was_loaded && existed {
+        ok = manager.load(primary) == Ok(true);
+    }
+    if !ok {
+        Rollback::Failed
+    } else if existed {
+        Rollback::Restored
+    } else {
+        Rollback::Removed
+    }
+}
+
+/// Returns the timer path for a label. Callers building paths directly must validate the label first.
+pub fn timer_path(units_dir: &Path, label: &str) -> PathBuf {
+    units_dir.join(format!("{label}.timer"))
 }
 
 /// Returns the unit file path for a label. Callers building paths directly must validate the label first.
@@ -396,6 +419,7 @@ pub fn plist_path(units_dir: &Path, label: &str) -> PathBuf {
 }
 
 /// Installs or updates a service and checks its health after loading it.
+/// Linux interval units use a `<label>.service` plus `<label>.timer` pair; apply enables the timer.
 ///
 /// `units_dir` is `~/Library/LaunchAgents` for launchd and `~/.config/systemd/user` for systemd user
 /// units. On Linux it must be a directory on the systemd user unit search path, because systemd finds
@@ -416,6 +440,7 @@ pub fn apply<M: Manager + ?Sized>(
 ) -> Result<Applied, ApplyError> {
     let platform = manager.platform();
     let rendered = render(unit, platform).map_err(ApplyError::Unit)?;
+    let timer = render_timer(unit, platform).map_err(ApplyError::Unit)?;
     require_session(manager)?;
     if !units_dir.is_absolute()
         || units_dir
@@ -436,9 +461,35 @@ pub fn apply<M: Manager + ?Sized>(
     }
     let label = &unit.label;
     let path = unit_path(units_dir, label, platform);
-    if policy.keep_disabled && masked(&path, platform)? {
-        return Ok(Applied::LeftDisabled);
+    let timer_file = (platform == Platform::Linux).then(|| timer_path(units_dir, label));
+    for candidate in std::iter::once(&path).chain(timer_file.iter()) {
+        if masked(candidate, platform)? {
+            return if policy.keep_disabled {
+                Ok(Applied::LeftDisabled)
+            } else {
+                Err(ApplyError::Unsafe(candidate.clone()))
+            };
+        }
     }
+    let old_timer = timer_file
+        .as_ref()
+        .map(|path| {
+            regular_file(path, uid)?
+                .then(|| fs::read(path).map_err(|error| io_error("read unit file", path, error)))
+                .transpose()
+        })
+        .transpose()?
+        .flatten();
+    let primary = if timer.is_some() {
+        timer_file.as_ref().unwrap()
+    } else {
+        &path
+    };
+    let old_primary = if old_timer.is_some() {
+        timer_file.as_ref().unwrap()
+    } else {
+        &path
+    };
     let current = regular_file(&path, uid)?
         .then(|| fs::read(&path).map_err(|error| io_error("read unit file", &path, error)))
         .transpose()?;
@@ -447,7 +498,30 @@ pub fn apply<M: Manager + ?Sized>(
     let state = manager.state(label).map_err(ApplyError::Launchctl)?;
     let loaded = state != State::NotLoaded;
     let bytes = rendered.as_bytes();
-    let unchanged = current.as_deref() == Some(bytes);
+    let unchanged = current.as_deref() == Some(bytes)
+        && old_timer.as_deref() == timer.as_deref().map(str::as_bytes);
+    let mut files = vec![(path.as_path(), current.as_deref())];
+    if let Some(path) = timer_file.as_deref() {
+        files.push((path, old_timer.as_deref()));
+    }
+    let revert = || rollback(manager, &files, loaded, old_primary);
+    let write_files = || -> Result<(), ApplyError> {
+        if let Err(error) = write_unit(&path, bytes) {
+            if loaded && files.iter().any(|(_, bytes)| bytes.is_some()) {
+                let _ = manager.load(old_primary);
+            }
+            return Err(error);
+        }
+        let result = match (timer_file.as_deref(), timer.as_deref()) {
+            (Some(path), Some(text)) => write_unit(path, text.as_bytes()),
+            (Some(path), None) => delete_unit(path).map(|_| ()),
+            _ => Ok(()),
+        };
+        if result.is_err() {
+            revert();
+        }
+        result
+    };
     if policy.skip_unchanged && unchanged && loaded {
         return Ok(Applied::Unchanged);
     }
@@ -457,7 +531,7 @@ pub fn apply<M: Manager + ?Sized>(
                 make_dir(units_dir, 0o700)?;
             }
             prepare_logs(&logs, uid)?;
-            write_unit(&path, bytes)?;
+            write_files()?;
         }
         return Ok(Applied::LeftDisabled);
     }
@@ -470,20 +544,14 @@ pub fn apply<M: Manager + ?Sized>(
     if loaded {
         unload(manager, label, policy.bootout_wait)?;
     }
-    if let Err(error) = write_unit(&path, bytes) {
-        if loaded && current.is_some() {
-            let _ = manager.load(&path);
-        }
-        return Err(error);
-    }
+    write_files()?;
 
-    let revert = || rollback(manager, &path, current.as_deref(), loaded);
     let revert_failed_load = || match manager.state(label) {
         Ok(State::NotLoaded) => revert(),
         Ok(_) if unload(manager, label, policy.bootout_wait).is_ok() => revert(),
         _ => Rollback::Failed,
     };
-    match load(manager, &path, policy.bootstrap_tries) {
+    match load(manager, primary, policy.bootstrap_tries) {
         Ok(true) => {}
         Ok(false) => {
             return Err(ApplyError::LoadFailed {
@@ -513,7 +581,8 @@ pub fn apply<M: Manager + ?Sized>(
     })
 }
 
-/// Unloads a service if needed and removes its unit file. A Linux mask link is left in place
+/// Unloads a service if needed and removes its unit file.
+/// Linux interval units use a `<label>.service` plus `<label>.timer` pair; both files are deleted. A Linux mask link is left in place
 /// and reported as [`Removed::NotInstalled`].
 pub fn remove<M: Manager + ?Sized>(
     manager: &M,
@@ -526,11 +595,23 @@ pub fn remove<M: Manager + ?Sized>(
     }
     require_session(manager)?;
     let path = unit_path(units_dir, label, manager.platform());
-    if masked(&path, manager.platform())? {
+    let timer = (manager.platform() == Platform::Linux).then(|| timer_path(units_dir, label));
+    if masked(&path, manager.platform())?
+        || timer
+            .as_ref()
+            .map(|path| masked(path, manager.platform()))
+            .transpose()?
+            .unwrap_or(false)
+    {
         return Ok(Removed::NotInstalled);
     }
     if metadata(&path)?.is_some_and(|metadata| metadata.is_dir()) {
         return Err(ApplyError::Unsafe(path));
+    }
+    if let Some(path) = &timer
+        && metadata(path)?.is_some_and(|metadata| metadata.is_dir())
+    {
+        return Err(ApplyError::Unsafe(path.clone()));
     }
     let state = manager.state(label).map_err(ApplyError::Launchctl)?;
     protect_running(&state, policy)?;
@@ -538,7 +619,10 @@ pub fn remove<M: Manager + ?Sized>(
     if loaded {
         unload(manager, label, policy.bootout_wait)?;
     }
-    let deleted = delete_unit(&path)?;
+    let mut deleted = delete_unit(&path)?;
+    if let Some(path) = timer {
+        deleted |= delete_unit(&path)?;
+    }
     Ok(if loaded || deleted {
         Removed::Removed
     } else {

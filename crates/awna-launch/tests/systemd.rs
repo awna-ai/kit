@@ -1,4 +1,4 @@
-use awna_launch::{CalendarTime, Kind, Logs, Platform, Run, Unit, UnitError, render};
+use awna_launch::{CalendarTime, Kind, Logs, Platform, Run, Unit, UnitError, render, render_timer};
 
 fn unit(run: Run) -> Unit {
     Unit::new(
@@ -99,24 +99,31 @@ fn exec_and_environment_values_are_quoted_and_escaped() {
 }
 
 #[test]
-fn timer_runs_are_unsupported_on_linux() {
-    for run in [
-        Run::Interval(60),
-        Run::Calendar(vec![CalendarTime {
-            minute: 5,
-            hour: None,
-            day: None,
-            weekday: None,
-            month: None,
-        }]),
-    ] {
-        let service = unit(run);
-        assert_eq!(
-            render(&service, Platform::Linux),
-            Err(UnitError::Unsupported)
-        );
-        assert!(render(&service, Platform::MacOs).is_ok());
-    }
+fn interval_service_is_oneshot() {
+    assert_eq!(
+        render(&unit(Run::Interval(60)), Platform::Linux),
+        Ok(concat!(
+            "[Unit]\nDescription=com.example.alpha\n\n",
+            "[Service]\nType=oneshot\nExecStart=/opt/example/bin/alpha serve\n",
+        )
+        .into())
+    );
+}
+
+#[test]
+fn calendar_runs_are_unsupported_on_linux() {
+    let service = unit(Run::Calendar(vec![CalendarTime {
+        minute: 5,
+        hour: None,
+        day: None,
+        weekday: None,
+        month: None,
+    }]));
+    assert_eq!(
+        render(&service, Platform::Linux),
+        Err(UnitError::Unsupported)
+    );
+    assert!(render(&service, Platform::MacOs).is_ok());
 }
 
 #[test]
@@ -181,4 +188,97 @@ fn linux_accepts_text_and_nice_systemd_allows() {
     let rendered = render(&service, Platform::Linux).unwrap();
     assert!(rendered.contains("\"a\u{1f600}b\""));
     assert!(rendered.contains("\nNice=19\n"));
+}
+
+#[test]
+fn interval_optional_fields_render_in_order() {
+    let mut service = unit(Run::Interval(60));
+    service.env.insert("SAMPLE".into(), "two words 50%".into());
+    service.argv.push("$sample".into());
+    service.workdir = Some("/var/tmp/example/work".into());
+    service.logs = Logs::both("/var/tmp/example/output.log");
+    service.nice = Some(-5);
+    service.low_io = true;
+    service.umask = Some(0o77);
+    service.exit_timeout = Some(30);
+    assert_eq!(render(&service, Platform::Linux), Ok(concat!(
+        "[Unit]\nDescription=com.example.alpha\n\n[Service]\nType=oneshot\n",
+        "ExecStart=/opt/example/bin/alpha serve \"$$sample\"\n",
+        "Environment=\"SAMPLE=two words 50%%\"\nWorkingDirectory=/var/tmp/example/work\n",
+        "StandardOutput=append:/var/tmp/example/output.log\nStandardError=append:/var/tmp/example/output.log\n",
+        "Nice=-5\nIOSchedulingClass=idle\nUMask=0077\nTimeoutStopSec=30\n",
+    ).into()));
+}
+
+#[test]
+fn interval_timer_renders_byte_for_byte() {
+    assert_eq!(
+        render_timer(&unit(Run::Interval(60)), Platform::Linux),
+        Ok(Some(
+            concat!(
+                "[Unit]\nDescription=com.example.alpha\n\n[Timer]\n",
+                "OnBootSec=60s\nOnUnitActiveSec=60s\n\n[Install]\nWantedBy=timers.target\n",
+            )
+            .into()
+        ))
+    );
+}
+
+#[test]
+fn timer_is_absent_for_other_modes_and_macos() {
+    for run in [Run::KeepAlive, Run::Once] {
+        assert_eq!(render_timer(&unit(run), Platform::Linux), Ok(None));
+    }
+    assert_eq!(
+        render_timer(&unit(Run::Interval(60)), Platform::MacOs),
+        Ok(None)
+    );
+}
+
+#[test]
+fn timer_validation_matches_service_validation() {
+    assert_eq!(
+        render_timer(&unit(Run::Interval(0)), Platform::Linux),
+        Err(UnitError::Interval)
+    );
+    for platform in [Platform::Linux, Platform::MacOs] {
+        for mut service in [
+            unit(Run::Interval(0)),
+            unit(Run::Interval(60)),
+            unit(Run::Once),
+        ] {
+            service.label = "bad label".into();
+            assert_eq!(
+                render_timer(&service, platform).unwrap_err(),
+                render(&service, platform).unwrap_err()
+            );
+        }
+    }
+    let service = unit(Run::Calendar(vec![CalendarTime {
+        minute: 5,
+        hour: None,
+        day: None,
+        weekday: None,
+        month: None,
+    }]));
+    assert_eq!(
+        render_timer(&service, Platform::Linux),
+        Err(UnitError::Unsupported)
+    );
+    for error in [
+        UnitError::Program,
+        UnitError::Nice,
+        UnitError::Text,
+        UnitError::Path,
+    ] {
+        let mut service = unit(Run::Interval(60));
+        match error {
+            UnitError::Program => service.argv[0] = "/opt/example/$bin/alpha".into(),
+            UnitError::Nice => service.nice = Some(20),
+            UnitError::Text => service.argv.push("a\u{fdd0}".into()),
+            UnitError::Path => service.workdir = Some("/var/tmp/example/a b".into()),
+            _ => unreachable!(),
+        }
+        assert_eq!(render_timer(&service, Platform::Linux), Err(error));
+    }
 }

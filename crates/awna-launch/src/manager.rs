@@ -193,17 +193,40 @@ pub fn parse_disabled(output: &str, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::DirBuilder;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "example-resolve-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            DirBuilder::new().mode(0o700).create(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn resolve_refuses_a_hard_link_to_the_system_program() {
-        let dir = std::env::temp_dir().join(format!("awna-launch-resolve-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
         let system = dir.join("system");
         let link = dir.join("stand-in");
         fs::write(&system, "").unwrap();
         fs::hard_link(&system, &link).unwrap();
-        let result = resolve_program(Some(link.as_os_str()), &dir, &dir, &system);
-        fs::remove_dir_all(&dir).unwrap();
+        let result = resolve_program(Some(link.as_os_str()), dir, dir, &system);
         assert_eq!(result, Err(ResolveError::StandInIsSystem));
     }
 

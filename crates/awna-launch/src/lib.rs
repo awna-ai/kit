@@ -38,11 +38,11 @@ mod unit;
 
 pub use apply::{
     Applied, ApplyError, Policy, Removed, Rollback, Tries, Wait, apply, plist_path, remove, retire,
-    unit_path,
+    timer_path, unit_path,
 };
 pub use launchctl::Launchctl;
 pub use manager::{Manager, ManagerError, ResolveError, State, parse_disabled, parse_print};
-pub use plist::{Platform, render};
+pub use plist::{Platform, render, render_timer};
 pub use stand_in::{Call, StandIn};
 pub use systemctl::{LINGER_DIR, Systemctl, lingering, parse_masked, parse_show};
 pub use unit::{CalendarTime, Kind, Logs, Run, Unit, UnitError, valid_label};

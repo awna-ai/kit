@@ -905,19 +905,39 @@ fn linux_remove_deletes_the_service_unit() {
 }
 
 #[test]
-fn linux_timer_unit_writes_nothing() {
+fn linux_interval_installs_pair_and_skips_matching_pair() {
     let scratch = Scratch::new();
     let manager = scratch.manager().with_platform(Platform::Linux);
     let units = scratch.0.join("units");
     let mut unit = unit();
     unit.run = Run::Interval(60);
-
     assert_eq!(
         apply(&manager, &units, &unit, &policy(), &mut || true),
-        Err(ApplyError::Unit(UnitError::Unsupported))
+        Ok(Applied::Loaded)
     );
-    assert!(!units.exists());
-    assert!(manager.calls().is_empty());
+    let service = units.join("com.example.alpha.service");
+    let timer = units.join("com.example.alpha.timer");
+    assert_eq!(
+        fs::read_to_string(&service).unwrap(),
+        render(&unit, Platform::Linux).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(&timer).unwrap(),
+        "[Unit]\nDescription=com.example.alpha\n\n[Timer]\nOnBootSec=60s\nOnUnitActiveSec=60s\n\n[Install]\nWantedBy=timers.target\n"
+    );
+    assert_eq!(mode(&service), 0o600);
+    assert_eq!(mode(&timer), 0o600);
+    assert!(manager.calls().contains(&Call::Load(timer.clone())));
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Ok(Applied::Unchanged)
+    );
+    assert_eq!(
+        remove(&manager, &units, LABEL, &policy()),
+        Ok(Removed::Removed)
+    );
+    assert!(!service.exists());
+    assert!(!timer.exists());
 }
 
 fn linux_units(scratch: &Scratch) -> (PathBuf, PathBuf) {
@@ -1051,4 +1071,248 @@ fn linux_symlink_elsewhere_stays_unsafe() {
         Ok(Removed::Removed)
     );
     assert_eq!(fs::read(&target).unwrap(), b"other");
+}
+
+#[test]
+fn linux_pair_transitions_and_load_rollback() {
+    let scratch = Scratch::new();
+    let manager = scratch.manager().with_platform(Platform::Linux);
+    let units = scratch.0.join("units");
+    let service = units.join("com.example.alpha.service");
+    let timer = units.join("com.example.alpha.timer");
+    let mut unit = unit();
+    unit.run = Run::KeepAlive;
+    apply(&manager, &units, &unit, &policy(), &mut || true).unwrap();
+    let old = fs::read(&service).unwrap();
+    unit.run = Run::Interval(60);
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Ok(Applied::Reloaded)
+    );
+    let previous_timer = fs::read(&timer).unwrap();
+    let previous_service = fs::read(&service).unwrap();
+    let failed = scratch
+        .manager()
+        .with_platform(Platform::Linux)
+        .with_loaded(LABEL, State::Idle)
+        .failing_loads(3);
+    unit.run = Run::KeepAlive;
+    assert_eq!(
+        apply(&failed, &units, &unit, &policy(), &mut || true),
+        Err(ApplyError::LoadFailed {
+            tries: 3,
+            rollback: Rollback::Restored
+        })
+    );
+    assert_eq!(fs::read(&timer).unwrap(), previous_timer);
+    assert_eq!(fs::read(&service).unwrap(), previous_service);
+    assert!(failed.calls().ends_with(&[Call::Load(timer.clone())]));
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Ok(Applied::Reloaded)
+    );
+    assert!(!timer.exists());
+    assert_eq!(fs::read(service).unwrap(), old);
+}
+
+#[test]
+fn linux_timer_write_failure_restores_service() {
+    for previous in [None, Some(b"previous".as_slice())] {
+        let scratch = Scratch::new();
+        let manager = scratch.manager().with_platform(Platform::Linux);
+        let (units, service) = linux_units(&scratch);
+        if let Some(bytes) = previous {
+            fs::write(&service, bytes).unwrap();
+        }
+        let temporary = units.join(format!(
+            ".com.example.alpha.timer.{}.tmp",
+            std::process::id()
+        ));
+        fs::write(temporary, b"occupied").unwrap();
+        let mut unit = unit();
+        unit.run = Run::Interval(60);
+        assert!(matches!(
+            apply(&manager, &units, &unit, &policy(), &mut || true),
+            Err(ApplyError::Io { .. })
+        ));
+        assert_eq!(fs::read(&service).ok().as_deref(), previous);
+    }
+}
+
+#[test]
+fn linux_timer_masks_and_empty_service_prevent_writes() {
+    for empty in [true, false] {
+        let scratch = Scratch::new();
+        let manager = scratch.manager().with_platform(Platform::Linux);
+        let (units, service) = linux_units(&scratch);
+        let timer = units.join("com.example.alpha.timer");
+        let mask = if empty { &service } else { &timer };
+        if empty {
+            fs::write(mask, b"").unwrap();
+        } else {
+            symlink("/dev/null", mask).unwrap();
+        }
+        assert_eq!(
+            apply(&manager, &units, &unit(), &policy(), &mut || true),
+            Ok(Applied::LeftDisabled)
+        );
+        assert_eq!(
+            remove(&manager, &units, LABEL, &policy()),
+            Ok(Removed::NotInstalled)
+        );
+        let mut forced = policy();
+        forced.keep_disabled = false;
+        assert_eq!(
+            apply(&manager, &units, &unit(), &forced, &mut || true),
+            Err(ApplyError::Unsafe(mask.clone()))
+        );
+    }
+}
+
+#[test]
+fn linux_remove_deletes_an_orphan_timer() {
+    let scratch = Scratch::new();
+    let manager = scratch.manager().with_platform(Platform::Linux);
+    let (units, _) = linux_units(&scratch);
+    let timer = units.join("com.example.alpha.timer");
+    fs::write(&timer, b"timer").unwrap();
+    assert_eq!(
+        remove(&manager, &units, LABEL, &policy()),
+        Ok(Removed::Removed)
+    );
+    assert!(!timer.exists());
+}
+
+#[test]
+fn macos_never_inspects_timer_path() {
+    let scratch = Scratch::new();
+    fs::create_dir_all(scratch.agents().join("com.example.alpha.timer")).unwrap();
+    let manager = scratch.manager();
+    assert_eq!(install(&manager, &scratch), Ok(Applied::Loaded));
+    assert_eq!(
+        remove(&manager, &scratch.agents(), LABEL, &policy()),
+        Ok(Removed::Removed)
+    );
+    assert!(scratch.agents().join("com.example.alpha.timer").is_dir());
+}
+
+#[test]
+fn existing_hard_linked_log_is_unsafe_before_writes() {
+    let scratch = Scratch::new();
+    let target = scratch.0.join("target");
+    fs::write(&target, b"keep").unwrap();
+    let log = scratch.0.join("output.log");
+    fs::hard_link(target, &log).unwrap();
+    let mut unit = unit();
+    unit.logs = Logs::both(&log);
+    assert_eq!(
+        apply(
+            &scratch.manager(),
+            &scratch.agents(),
+            &unit,
+            &policy(),
+            &mut || true
+        ),
+        Err(ApplyError::Unsafe(log))
+    );
+    assert!(!scratch.plist().exists());
+}
+
+#[test]
+fn linux_timer_directory_is_unsafe_before_service_write() {
+    let scratch = Scratch::new();
+    let manager = scratch.manager().with_platform(Platform::Linux);
+    let (units, service) = linux_units(&scratch);
+    let timer = units.join("com.example.alpha.timer");
+    fs::create_dir(&timer).unwrap();
+    let mut unit = unit();
+    unit.run = Run::Interval(60);
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Err(ApplyError::Unsafe(timer.clone()))
+    );
+    assert!(!service.exists());
+    assert_eq!(
+        remove(&manager, &units, LABEL, &policy()),
+        Err(ApplyError::Unsafe(timer))
+    );
+}
+
+#[test]
+fn linux_calendar_writes_nothing() {
+    let scratch = Scratch::new();
+    let manager = scratch.manager().with_platform(Platform::Linux);
+    let mut unit = unit();
+    unit.run = Run::Calendar(vec![awna_launch::CalendarTime {
+        minute: 0,
+        hour: Some(9),
+        day: None,
+        weekday: None,
+        month: None,
+    }]);
+    assert_eq!(
+        apply(&manager, &scratch.agents(), &unit, &policy(), &mut || true),
+        Err(ApplyError::Unit(UnitError::Unsupported))
+    );
+    assert!(!scratch.agents().exists());
+}
+
+#[test]
+fn linux_timer_bytes_participate_in_unchanged_check() {
+    let scratch = Scratch::new();
+    let manager = scratch.manager().with_platform(Platform::Linux);
+    let units = scratch.0.join("units");
+    let mut unit = unit();
+    unit.run = Run::Interval(60);
+    apply(&manager, &units, &unit, &policy(), &mut || true).unwrap();
+    fs::write(units.join("com.example.alpha.timer"), b"stale").unwrap();
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Ok(Applied::Reloaded)
+    );
+}
+
+#[test]
+fn linux_failed_fresh_load_removes_both_files() {
+    let scratch = Scratch::new();
+    let manager = scratch
+        .manager()
+        .with_platform(Platform::Linux)
+        .failing_loads(3);
+    let units = scratch.0.join("units");
+    let mut unit = unit();
+    unit.run = Run::Interval(60);
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Err(ApplyError::LoadFailed {
+            tries: 3,
+            rollback: Rollback::Removed
+        })
+    );
+    assert!(!units.join("com.example.alpha.service").exists());
+    assert!(!units.join("com.example.alpha.timer").exists());
+}
+
+#[test]
+fn linux_disabled_pair_is_written_without_loading() {
+    let scratch = Scratch::new();
+    let manager = scratch
+        .manager()
+        .with_platform(Platform::Linux)
+        .with_disabled(LABEL);
+    let units = scratch.0.join("units");
+    let mut unit = unit();
+    unit.run = Run::Interval(60);
+    assert_eq!(
+        apply(&manager, &units, &unit, &policy(), &mut || true),
+        Ok(Applied::LeftDisabled)
+    );
+    assert!(units.join("com.example.alpha.service").is_file());
+    assert!(units.join("com.example.alpha.timer").is_file());
+    assert!(
+        !manager
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::Load(_)))
+    );
 }

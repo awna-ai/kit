@@ -119,13 +119,15 @@ impl Unit {
 
 /// Determines when and how often the manager starts the service.
 ///
-/// Linux supports `KeepAlive` and `Once`. Interval and calendar schedules require
-/// separate systemd timer units.
+/// Linux interval schedules use a oneshot service plus a timer unit. Calendar schedules are refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Run {
     /// Start at load and keep the service running.
     KeepAlive,
-    /// Start at load and repeat at the given interval in seconds.
+    /// Repeat at the given interval in seconds. macOS also starts at load.
+    /// On Linux the first run is when the timer first elapses: boot plus the interval,
+    /// or one interval after the service last started. Loading enables the timer rather than
+    /// starting the service directly; an elapsed boot deadline can fire immediately.
     Interval(u32),
     /// Start at any of the specified calendar times.
     Calendar(Vec<CalendarTime>),

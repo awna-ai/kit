@@ -187,10 +187,17 @@ impl Manager for StandIn {
             Platform::MacOs => ".plist",
             Platform::Linux => ".service",
         };
-        let label = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| name.strip_suffix(suffix).unwrap_or(name));
+        let label = path.file_name().and_then(|name| name.to_str()).map(|name| {
+            name.strip_suffix(suffix)
+                .or_else(|| {
+                    if self.platform == Platform::Linux {
+                        name.strip_suffix(".timer")
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(name)
+        });
         let failure = if state.erroring_loads > 0 {
             state.erroring_loads -= 1;
             Some(Err(ManagerError::Failed {

@@ -20,7 +20,7 @@ pub struct Systemctl {
 }
 
 impl Systemctl {
-    /// Uses the given executable with 15 seconds per command and 60 seconds for disabling and restarting.
+    /// Uses the given executable with 15 seconds per command and 60 seconds for disabling, stopping and restarting.
     pub fn new(program: impl Into<PathBuf>, uid: u32) -> Self {
         Self {
             program: program.into(),
@@ -50,7 +50,7 @@ impl Systemctl {
         Ok(Self::new(program, uid))
     }
 
-    /// Sets the general command timeout and the separate timeout for disabling and restarting.
+    /// Sets the general command timeout and the separate timeout for disabling, stopping and restarting.
     pub fn with_timeouts(mut self, timeout: Duration, unload_timeout: Duration) -> Self {
         self.timeout = timeout;
         self.unload_timeout = unload_timeout;
@@ -69,13 +69,27 @@ impl Systemctl {
 
     fn run(&self, verb: &'static str, args: &[&str]) -> Result<Output, ManagerError> {
         let timeout = match verb {
-            "disable" | "restart" => self.unload_timeout,
+            "disable" | "restart" | "stop" => self.unload_timeout,
             _ => self.timeout,
         };
         let mut argv = Vec::with_capacity(args.len() + 2);
         argv.extend(["--user", verb]);
         argv.extend_from_slice(args);
         command::run(&self.program, &argv, verb, timeout)
+    }
+
+    fn timer(&self, label: &str) -> Result<Option<String>, ManagerError> {
+        checked_name(label)?;
+        let name = format!("{label}.timer");
+        let output = self.run(
+            "show",
+            &[&name, "--property=LoadState,ActiveState,UnitFileState"],
+        )?;
+        if !output.status.success() {
+            return Err(command::failed("show", &output));
+        }
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        Ok(matches!(Properties::parse(&text).load, Some("loaded" | "masked")).then_some(text))
     }
 
     fn show<T>(
@@ -114,18 +128,50 @@ impl Manager for Systemctl {
     }
 
     fn state(&self, label: &str) -> Result<State, ManagerError> {
-        self.show(label, parse_show)
+        let service = self.show(label, parse_show)?;
+        let Some(timer) = self.timer(label)? else {
+            return Ok(service);
+        };
+        let properties = Properties::parse(&timer);
+        let active = properties
+            .active
+            .ok_or(ManagerError::Unparsed { verb: "show" })?;
+        let file = properties
+            .unit_file
+            .ok_or(ManagerError::Unparsed { verb: "show" })?;
+        if matches!(service, State::Running { .. }) {
+            Ok(service)
+        } else if matches!(
+            file,
+            "enabled" | "enabled-runtime" | "linked" | "linked-runtime"
+        ) || active == "active"
+        {
+            Ok(State::Idle)
+        } else {
+            Ok(State::NotLoaded)
+        }
     }
 
     fn disabled(&self, label: &str) -> Result<bool, ManagerError> {
-        self.show(label, parse_masked)
+        if self.show(label, parse_masked)? {
+            return Ok(true);
+        }
+        Ok(self.timer(label)?.is_some_and(|timer| {
+            let properties = Properties::parse(&timer);
+            properties.load == Some("masked")
+                || matches!(properties.unit_file, Some("masked" | "masked-runtime"))
+        }))
     }
 
     fn load(&self, path: &Path) -> Result<bool, ManagerError> {
         let name = path
             .file_name()
             .and_then(OsStr::to_str)
-            .filter(|name| name.strip_suffix(".service").is_some_and(valid_label))
+            .filter(|name| {
+                name.strip_suffix(".service")
+                    .or_else(|| name.strip_suffix(".timer"))
+                    .is_some_and(valid_label)
+            })
             .filter(|_| path.is_absolute() && path.to_str().is_some())
             .ok_or(ManagerError::BadPath)?;
 
@@ -135,7 +181,15 @@ impl Manager for Systemctl {
 
     fn unload(&self, label: &str) -> Result<bool, ManagerError> {
         let name = checked_name(label)?;
-        Ok(self.run("disable", &["--now", &name])?.status.success())
+        if self.timer(label)?.is_some() {
+            Ok(self
+                .run("disable", &["--now", &format!("{label}.timer")])?
+                .status
+                .success()
+                && self.run("stop", &[&name])?.status.success())
+        } else {
+            Ok(self.run("disable", &["--now", &name])?.status.success())
+        }
     }
 
     fn restart(&self, label: &str) -> Result<bool, ManagerError> {
@@ -168,7 +222,7 @@ impl<'a> Properties<'a> {
     }
 }
 
-/// Interprets a service listing. Both `ActiveState` and `UnitFileState` must be present.
+/// Interprets one unit's listing. Both `ActiveState` and `UnitFileState` must be present.
 pub fn parse_show(output: &str) -> Option<State> {
     let properties = Properties::parse(output);
     let active = properties.active?;
@@ -191,7 +245,7 @@ pub fn parse_show(output: &str) -> Option<State> {
     }
 }
 
-/// Reports whether a unit is masked. The listing must contain `UnitFileState`.
+/// Reports whether one unit's listing is masked. The listing must contain `UnitFileState`.
 ///
 /// On Linux a mask is the disabled state that [crate::Policy::keep_disabled] keeps.
 /// Unloading disables (unlinks) a unit without masking it, so a later [crate::apply] loads it again.
@@ -315,18 +369,32 @@ mod tests {
     fn lingering_follows_links_like_logind() {
         use std::os::unix::fs::symlink;
 
-        let dir = std::env::temp_dir().join(format!("awna-launch-linger-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "example-linger-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let scratch = Scratch(path);
+        let dir = &scratch.0;
         let result = (|| {
             fs::write(dir.join("example"), "")?;
             symlink(dir.join("missing"), dir.join("linked"))?;
             Ok::<_, io::Error>((
-                lingering(&dir, "example")?,
-                lingering(&dir, "missing")?,
-                lingering(&dir, "linked")?,
+                lingering(dir, "example")?,
+                lingering(dir, "missing")?,
+                lingering(dir, "linked")?,
             ))
         })();
-        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(result.unwrap(), (true, false, false));
     }
 

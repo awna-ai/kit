@@ -15,8 +15,8 @@ pub enum Platform {
 
 /// Validates a service unit and renders it in the platform's service file format.
 ///
-/// Linux supports `Run::KeepAlive` and `Run::Once`. Interval and calendar schedules
-/// return `UnitError::Unsupported` because systemd requires a separate timer unit. Linux also
+/// Linux interval schedules render a oneshot service with a separate timer from `render_timer`.
+/// Calendar schedules return `UnitError::Unsupported`. Linux also
 /// refuses a nice of 20, Unicode noncharacters, and `$` in the program path, which systemd
 /// would reject or read differently.
 pub fn render(unit: &Unit, platform: Platform) -> Result<String, UnitError> {
@@ -25,6 +25,18 @@ pub fn render(unit: &Unit, platform: Platform) -> Result<String, UnitError> {
         Platform::MacOs => Ok(render_plist(unit)),
         Platform::Linux => systemd::render(unit),
     }
+}
+
+/// Validates a unit and renders its companion timer when the platform requires one.
+pub fn render_timer(unit: &Unit, platform: Platform) -> Result<Option<String>, UnitError> {
+    render(unit, platform)?;
+    Ok(match (platform, &unit.run) {
+        (Platform::Linux, Run::Interval(seconds)) => Some(format!(
+            "[Unit]\nDescription={}\n\n[Timer]\nOnBootSec={seconds}s\nOnUnitActiveSec={seconds}s\n\n[Install]\nWantedBy=timers.target\n",
+            unit.label,
+        )),
+        _ => None,
+    })
 }
 
 fn render_plist(unit: &Unit) -> String {

@@ -4,18 +4,20 @@ use std::path::Path;
 use crate::unit::{Run, Unit, UnitError};
 
 pub(crate) fn render(unit: &Unit) -> Result<String, UnitError> {
-    let (start_limit, restart) = match unit.run {
+    let (start_limit, restart, kind) = match unit.run {
         // launchd keeps restarting a service that exits; systemd stops at its start rate limit.
         Run::KeepAlive => (
             "StartLimitIntervalSec=0\n",
             "Restart=always\nRestartSec=1\n",
+            "simple",
         ),
-        Run::Once => ("", "Restart=no\n"),
-        Run::Interval(_) | Run::Calendar(_) => return Err(UnitError::Unsupported),
+        Run::Once => ("", "Restart=no\n", "simple"),
+        Run::Interval(_) => ("", "", "oneshot"),
+        Run::Calendar(_) => return Err(UnitError::Unsupported),
     };
     check(unit)?;
     let mut text = format!(
-        "[Unit]\nDescription={}\n{start_limit}\n[Service]\nType=simple\nExecStart=",
+        "[Unit]\nDescription={}\n{start_limit}\n[Service]\nType={kind}\nExecStart=",
         unit.label,
     );
     for (index, arg) in unit.argv.iter().enumerate() {
@@ -61,7 +63,9 @@ pub(crate) fn render(unit: &Unit) -> Result<String, UnitError> {
     if let Some(seconds) = unit.exit_timeout {
         writeln!(text, "TimeoutStopSec={seconds}").unwrap();
     }
-    text.push_str("\n[Install]\nWantedBy=default.target\n");
+    if !matches!(unit.run, Run::Interval(_)) {
+        text.push_str("\n[Install]\nWantedBy=default.target\n");
+    }
     Ok(text)
 }
 
