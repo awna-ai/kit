@@ -301,7 +301,7 @@ fn answer_beside_a_run<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'sta
 }
 
 #[test]
-fn a_hosts_pipe_is_closed_in_a_child() {
+fn a_hosts_pipe_is_close_on_exec() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (reader, writer) = awna_run::pipe().unwrap();
     for fd in [reader.as_raw_fd(), writer.as_raw_fd()] {

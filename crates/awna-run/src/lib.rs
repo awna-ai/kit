@@ -37,9 +37,9 @@
 //! blocked in the operating system (a program or folder on a mount that does not
 //! answer) delays the other starts. That wait is not counted by [`Kill::timeout`], and
 //! a stop is seen only when it ends. A host that calls `fork` without `exec` while a
-//! start is in flight leaves the lock held in the forked copy, which must then neither
-//! start a child nor make a pipe through this crate. A `pre_exec` closure runs in such
-//! a copy.
+//! start or a `pipe` call is in flight leaves the lock held in the forked copy, which
+//! must then neither start a child nor make a pipe through this crate. A `pre_exec`
+//! closure runs in such a copy.
 //!
 //! On macOS every copy of this crate from 0.2.0 on in one program shares the lock, so an
 //! app may pin several packages that use it at different tags. A copy of 0.1.x has a lock
@@ -47,17 +47,17 @@
 //! linker can only merge copies in one binary.
 //!
 //! On macOS a child started any other way at the same moment can inherit a run's pipes,
-//! and a child started through this crate can inherit a pipe made outside it, except
-//! one made with [`pipe`]. The other process then holds the pipe itself, so it could
-//! read or write what passes through it, and the run can end [`Ran::Unfinished`] or
-//! wait for its timeout. If the program is a name without a `/` and the launch sets
-//! `PATH`, the start itself can also wait until that other process exits, holding up
-//! every other start; an absolute program path avoids this. A host that needs to rule
-//! all of this out starts all its children through [`run`] or [`spawn`] linked into the
-//! same binary and makes its own pipes with [`pipe`]. A host that must start a child
-//! some other way has to make sure that child inherits only the descriptors meant for
-//! it (on Apple targets, the `POSIX_SPAWN_CLOEXEC_DEFAULT` flag of `posix_spawn`),
-//! because that start does not take the lock.
+//! and a child started through this crate can inherit a pipe the host makes without
+//! [`pipe`]. The other process then holds the pipe itself, so it could read or write
+//! what passes through it, and the run can end [`Ran::Unfinished`] or wait for its
+//! timeout. If the program is a name without a `/` and the launch sets `PATH`, the
+//! start itself can also wait until that other process exits, holding up every other
+//! start; an absolute program path avoids this. A host that needs to rule all of this
+//! out starts all its children through [`run`] or [`spawn`] linked into the same binary
+//! and makes its own pipes with [`pipe`]. A host that must start a child some other way
+//! has to make sure that child inherits only the descriptors meant for it (on Apple
+//! targets, the `POSIX_SPAWN_CLOEXEC_DEFAULT` flag of `posix_spawn`), because that
+//! start does not take the lock.
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
@@ -394,9 +394,10 @@ pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Ch
 
 /// Makes a pipe no child started through [`run`] or [`spawn`] can inherit by accident.
 ///
-/// This is for a host that starts a child its own way. The host's own start must not
-/// leak the descriptors it holds. Do not make the pipe with [`std::io::pipe`] instead:
-/// on macOS, that is the case this closes.
+/// For a host or package that needs a pipe of its own, because on macOS one made with
+/// [`std::io::pipe`] can pass to a child started at the same moment. A host that starts
+/// a child its own way does not take the lock, so that child must inherit only the
+/// descriptors meant for it (on Apple targets, `POSIX_SPAWN_CLOEXEC_DEFAULT`).
 pub fn pipe() -> io::Result<(io::PipeReader, io::PipeWriter)> {
     let _guard = start_lock::hold();
     io::pipe()
