@@ -1,18 +1,41 @@
-use std::{io, mem::MaybeUninit, os::unix::process::CommandExt, process::Command};
+use std::{
+    io,
+    mem::MaybeUninit,
+    os::unix::process::CommandExt,
+    process::Command,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-pub(super) fn keep_only_stdio(command: &mut Command) {
-    // Allocate before fork: allocation in the child could deadlock on a host thread's lock.
-    // Leave the pages untouched until proc_pidinfo writes the child's descriptor list.
-    let mut buffer = Vec::<libc::proc_fdinfo>::with_capacity(1 << 20);
-    // SAFETY: The closure only lists and marks descriptors using system calls, with
-    // parent-allocated storage and no allocation, locking, formatting or panicking.
-    unsafe { command.pre_exec(move || mark_close_on_exec(buffer.spare_capacity_mut())) };
+const LIST_CAPACITY: usize = 1 << 20;
+// The host never reads or writes this list: it reserves address space without touching
+// its pages. Each forked child writes its own copy-on-write copy, reached only by raw pointer.
+static mut LIST: [MaybeUninit<libc::proc_fdinfo>; LIST_CAPACITY] =
+    [MaybeUninit::uninit(); LIST_CAPACITY];
+static NEWEST: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn keep_only_stdio(command: &mut Command, _guard: &crate::start_lock::Guard) {
+    // Number the step and fork under the same lock, or another start could make this
+    // child's step look old. Only the newest step runs, after any caller-added steps.
+    let number = NEWEST.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    // SAFETY: The closure skips old steps or lists and marks descriptors with system
+    // calls, without allocation, locking, formatting or panicking after fork.
+    unsafe { command.pre_exec(move || keep_stdio_for_step(number)) };
+}
+
+fn keep_stdio_for_step(number: u64) -> io::Result<()> {
+    if number != NEWEST.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    // SAFETY: Only the forked child's newest step reaches this process-local list.
+    // No host thread accesses it, and no other step borrows it during this call.
+    let buffer = unsafe { std::slice::from_raw_parts_mut((&raw mut LIST).cast(), LIST_CAPACITY) };
+    mark_close_on_exec(buffer)
 }
 
 fn mark_close_on_exec(buffer: &mut [MaybeUninit<libc::proc_fdinfo>]) -> io::Result<()> {
     let bytes = std::mem::size_of_val(buffer);
     // SAFETY: getpid has no preconditions. The buffer is aligned, writable storage
-    // for bytes bytes; the parent allocated it before this child was forked.
+    // for bytes bytes, available before this child was forked.
     let listed = unsafe {
         libc::proc_pidinfo(
             libc::getpid(),
@@ -62,6 +85,20 @@ fn mark_close_on_exec(buffer: &mut [MaybeUninit<libc::proc_fdinfo>]) -> io::Resu
 mod tests {
     use super::*;
     use std::{fs::File, os::fd::AsRawFd};
+
+    #[test]
+    fn an_old_step_leaves_descriptors_unchanged() {
+        let file = File::open("/dev/null").unwrap();
+        let fd = file.as_raw_fd();
+        // SAFETY: file owns fd; F_SETFD changes only its descriptor flags.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
+        // Hold off concurrent starts so this number stays old.
+        let _guard = crate::start_lock::hold();
+        let old = NEWEST.load(Ordering::Relaxed).wrapping_sub(1);
+        keep_stdio_for_step(old).unwrap();
+        // SAFETY: file still owns fd; F_GETFD only reads its descriptor flags.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, 0);
+    }
 
     #[test]
     fn a_full_list_fails_before_marking_anything() {

@@ -25,6 +25,8 @@
 //!
 //! # Limits
 //!
+//! On macOS a child this crate starts holds only its stdio, and a start can wait on
+//! a process started outside `awna-run` at the same moment.
 //! Child starts take the lock in `awna-run` 0.2.0 or later. On macOS a child the
 //! host starts any other way at the same moment can still inherit a command's pipe
 //! and could read its output. A host rules this out by starting its children

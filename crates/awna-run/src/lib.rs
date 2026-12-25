@@ -25,10 +25,12 @@
 //!
 //! The host must not ignore SIGCHLD or reap children elsewhere (for example with
 //! `waitpid(-1)`). If it does, runs end [`Ran::Unfinished`] and descendants may keep running.
+//! On macOS a start whose program or folder is missing then panics inside the standard
+//! library instead of returning an error (measured with SIGCHLD ignored).
 //!
-//! Outside Apple targets, only file descriptors opened close-on-exec stay out of the child.
+//! Outside macOS, only file descriptors opened close-on-exec stay out of the child.
 //! Rust opens its own descriptors that way, but a descriptor other host code opens without
-//! `O_CLOEXEC` is inherited. On Apple targets a child holds only its stdin, stdout and stderr,
+//! `O_CLOEXEC` is inherited. On macOS a child holds only its stdin, stdout and stderr,
 //! whatever the host opened and however. A descriptor the host means to pass must be one
 //! of those three.
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
@@ -49,10 +51,10 @@
 //! of its own, and so does a copy inside a separately loaded dynamic library, because the
 //! linker can only merge copies in one binary.
 //!
-//! The lock and [`pipe`] are still needed on Apple targets: a child started by an older
+//! The lock and [`pipe`] are still needed on macOS: a child started by an older
 //! copy of the crate, or any other way, can still take a pipe or socket made at the same
 //! moment. That child could read or write what passes through it, and a run can end
-//! [`Ran::Unfinished`] or wait for its timeout. Every start on Apple targets now reports
+//! [`Ran::Unfinished`] or wait for its timeout. Every start on macOS reports
 //! a failed exec through a pipe, so any start can wait for another process started outside
 //! the crate at the same moment that holds that pipe, holding up every other start.
 //! An absolute program path no longer avoids this wait. A host that needs to rule this
@@ -62,10 +64,13 @@
 //! for it (on Apple targets, the `POSIX_SPAWN_CLOEXEC_DEFAULT` flag of `posix_spawn`),
 //! because that start does not take the lock.
 //!
-//! On Apple targets a start goes through `fork` and `exec` instead of `posix_spawn`.
-//! It takes about twice as long (roughly 1.3 ms against 0.7 ms, measured). For that
-//! moment the child shares every open file of the host, so an `flock` the host has
-//! just let go of can look held.
+//! On macOS a start goes through `fork` and `exec` instead of `posix_spawn`: roughly
+//! 1.3 ms against 0.7 ms measured in a small process, and more with many memory regions
+//! (14 ms with 20,000 regions, measured), all while the start lock is held. Until exec,
+//! the forked copy runs the host's `pthread_atfork` handlers and carries its signal
+//! handlers. It shares every open file of the host, so an `flock` the host has just
+//! let go of can look held. A host sandbox that denies a process information about
+//! itself makes every start fail with `Operation not permitted`.
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
@@ -75,8 +80,8 @@
 //! `Zeroizing` wipes [`Launch`]'s copies of a secret. The standard library's command builder
 //! and the operating system's environment copy are not wiped.
 //!
-//! A program without a `/` is searched for using the operating system's default search path,
-//! not the child's `PATH`. Use [`find_program`] and pass an absolute path.
+//! A program without a `/` is searched for in the `PATH` the launch sets, or in the
+//! system's default search path when it sets none. Use [`find_program`] and pass an absolute path.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]
@@ -84,7 +89,7 @@
 #[cfg(not(unix))]
 compile_error!("awna-run supports Unix only");
 
-#[cfg(target_vendor = "apple")]
+#[cfg(target_os = "macos")]
 mod child_fds;
 mod group;
 mod output;
@@ -397,12 +402,12 @@ impl fmt::Debug for Ran {
 /// For a host or package that needs to configure [`std::process::Command`] itself.
 /// tokio's `command.spawn_with(awna_run::spawn)` works too, in a build with
 /// `tokio_unstable`.
-/// On Apple targets the command gains a pre-exec step each time it is started,
+/// On macOS only the newest of the command's added pre-exec steps scans descriptors,
 /// keeping only stdin, stdout and stderr in the executed child.
 pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Child> {
-    #[cfg(target_vendor = "apple")]
-    child_fds::keep_only_stdio(command);
     let _guard = start_lock::hold();
+    #[cfg(target_os = "macos")]
+    child_fds::keep_only_stdio(command, &_guard);
     command.spawn()
 }
 

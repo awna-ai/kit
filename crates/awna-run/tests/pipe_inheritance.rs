@@ -1,4 +1,4 @@
-//! Runs keep their captured output when another run starts while a pipe is being opened.
+//! Runs keep their captured output when an older copy starts while a pipe is being opened.
 //! Both ordinary capture and stderr sharing must close their pipes when the child exits.
 #![cfg(target_vendor = "apple")]
 
@@ -24,7 +24,7 @@ use std::{
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn keeps_output(launch: Launch, stderr: Stderr, expected: &[u8]) {
-    let answer = answer_beside_a_run(move || {
+    let answer = answer_beside_an_older_copy(move || {
         run(
             &launch,
             Stdin::Null,
@@ -110,7 +110,7 @@ fn a_stop_during_the_wait_to_start_starts_nothing() {
 }
 
 #[test]
-fn a_run_keeps_its_output_when_another_starts_beside_it() {
+fn a_run_keeps_its_output_beside_an_older_copy() {
     keeps_output(Launch::new("/bin/echo").arg("hi"), Stderr::Null, b"hi\n");
 }
 
@@ -178,8 +178,8 @@ fn a_spawn_takes_no_pipe_from_a_run() {
 }
 
 #[test]
-fn a_run_takes_no_pipe_from_a_spawn() {
-    let output = answer_beside_a_run(|| {
+fn a_spawn_keeps_its_output_beside_an_older_copy() {
+    let output = answer_beside_an_older_copy(|| {
         awna_run::spawn(
             std::process::Command::new("/bin/echo")
                 .arg("hi")
@@ -193,8 +193,8 @@ fn a_run_takes_no_pipe_from_a_spawn() {
 }
 
 #[test]
-fn a_run_takes_no_pipe_the_host_makes() {
-    let bytes = answer_beside_a_run(|| {
+fn a_host_pipe_stays_out_of_an_older_copy() {
+    let bytes = answer_beside_an_older_copy(|| {
         let (mut reader, mut writer) = awna_run::pipe()?;
         writer.write_all(b"hi\n")?;
         drop(writer);
@@ -206,7 +206,7 @@ fn a_run_takes_no_pipe_the_host_makes() {
     assert_eq!(bytes, b"hi\n");
 }
 
-fn answer_beside_a_run<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> T {
+fn answer_beside_an_older_copy<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> T {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (opened_tx, opened_rx) = mpsc::channel();
     let (close_tx, close_rx) = mpsc::channel();

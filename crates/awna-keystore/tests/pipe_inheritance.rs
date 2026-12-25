@@ -73,7 +73,7 @@ fn item() -> Item {
     Item::new("awna-keystore.test", "invented", "Invented label").unwrap()
 }
 
-fn beside_run<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) -> T {
+fn beside_an_older_copy<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) -> T {
     let (opened_tx, opened_rx) = mpsc::channel();
     let (close_tx, close_rx) = mpsc::channel();
     let (answer_tx, answer_rx) = mpsc::channel();
@@ -120,7 +120,7 @@ fn beside_run<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static)
 fn a_find_keeps_its_secret_to_itself() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new();
-    let answer = beside_run(move || {
+    let answer = beside_an_older_copy(move || {
         fixture
             .store
             .find(&item())
@@ -133,7 +133,7 @@ fn a_find_keeps_its_secret_to_itself() {
 fn a_store_keeps_its_secret_to_itself() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new();
-    let answer = beside_run(move || {
+    let answer = beside_an_older_copy(move || {
         fixture
             .store
             .store(&item(), &Secret::new("invented-token".into()))

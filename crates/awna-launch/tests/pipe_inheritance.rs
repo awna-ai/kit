@@ -1,4 +1,4 @@
-//! Service commands keep their output when a supervised run starts beside them.
+//! Service commands keep their output when an older copy starts beside them.
 #![cfg(target_vendor = "apple")]
 
 #[path = "../../awna-run/tests/older_copy/mod.rs"]
@@ -42,7 +42,7 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn a_command_keeps_its_output_when_a_run_starts_beside_it() {
+fn a_command_keeps_its_output_beside_an_older_copy() {
     let fixture = Fixture::new();
     let manager = Launchctl::new(fixture.0.join("control"), 501);
     let (opened_tx, opened_rx) = mpsc::channel();

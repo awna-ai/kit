@@ -1,5 +1,5 @@
 //! A child must leave the host's descriptors behind, even during a socket's creation.
-#![cfg(target_vendor = "apple")]
+#![cfg(target_os = "macos")]
 
 mod socket_window;
 
@@ -9,7 +9,10 @@ use std::{
     fs::File,
     io::{self, Read},
     net::{TcpListener, TcpStream},
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::process::CommandExt,
+    },
     process::{Command, Stdio},
     sync::{
         Mutex,
@@ -232,44 +235,41 @@ fn a_child_holds_only_its_stdio() {
     );
     // SAFETY: F_DUPFD returned a new descriptor that no other owner will close.
     let high = unsafe { OwnedFd::from_raw_fd(high) };
-    let arguments = [
-        "-c".to_owned(),
-        "[ -e /dev/fd/$1 ] || [ -e /dev/fd/$2 ]".to_owned(),
-        "descriptor-check".to_owned(),
-        low.to_string(),
-        high.as_raw_fd().to_string(),
-    ];
-    let plain = Command::new("/bin/sh").args(&arguments).status();
-    let ran = run(
-        &Launch::new("/bin/sh").args(&arguments),
-        Stdin::Null,
-        Stdout::Null,
-        Stderr::Null,
-        Kill::after(Duration::from_secs(5)),
-        None,
-        None,
-    );
-    let spawned =
-        spawn(Command::new("/bin/sh").args(&arguments)).and_then(|mut child| child.wait());
+    for fd in [low, high.as_raw_fd()] {
+        let arguments = [
+            "-c".to_owned(),
+            "[ -e /dev/fd/$1 ]".to_owned(),
+            "descriptor-check".to_owned(),
+            fd.to_string(),
+        ];
+        let plain = Command::new("/bin/sh").args(&arguments).status().unwrap();
+        assert_eq!(plain.code(), Some(0), "the plain child must see fd {fd}");
+        let ran = run(
+            &Launch::new("/bin/sh").args(&arguments),
+            Stdin::Null,
+            Stdout::Null,
+            Stderr::Null,
+            Kill::after(Duration::from_secs(5)),
+            None,
+            None,
+        );
+        let ran = match ran {
+            Ran::Finished { status, .. } => status,
+            other => panic!("the descriptor check did not finish: {other:?}"),
+        };
+        let spawned = spawn(Command::new("/bin/sh").args(&arguments))
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(
+            (ran.code(), spawned.code()),
+            (Some(1), Some(1)),
+            "run and spawn must leave host fd {fd} behind"
+        );
+    }
     drop(high);
     drop(file);
     drop(limit);
-
-    assert_eq!(
-        plain.unwrap().code(),
-        Some(0),
-        "the plain child must see a descriptor"
-    );
-    let ran = match ran {
-        Ran::Finished { status, .. } => status,
-        other => panic!("the descriptor check did not finish: {other:?}"),
-    };
-    let spawned = spawned.unwrap();
-    assert_eq!(
-        (ran.code(), spawned.code()),
-        (Some(1), Some(1)),
-        "run and spawn must leave both host descriptors behind"
-    );
 }
 
 #[test]
@@ -282,6 +282,70 @@ fn a_reused_command_starts_again() {
         assert!(output.status.success(), "echo status: {}", output.status);
         assert_eq!(output.stdout, b"hi\n");
     }
+}
+
+#[test]
+fn a_reused_command_drops_what_a_later_step_opens() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let file = File::open("/dev/null").unwrap();
+    let source = file.as_raw_fd();
+    // SAFETY: file owns source; F_DUPFD_CLOEXEC returns a new owned descriptor.
+    let target = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, 200) };
+    assert!(
+        target >= 200,
+        "reserve a descriptor: {}",
+        io::Error::last_os_error()
+    );
+    // SAFETY: target was freshly returned by fcntl and has no other owner.
+    drop(unsafe { OwnedFd::from_raw_fd(target) });
+
+    let make_command = || {
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "[ -e /dev/fd/$1 ]",
+            "descriptor-check",
+            &target.to_string(),
+        ]);
+        command
+    };
+    let add_step = |command: &mut Command| {
+        // SAFETY: This closure only duplicates and closes descriptors with system calls.
+        // file remains open until both children have exited; target is free in the host.
+        unsafe {
+            command.pre_exec(move || {
+                let duplicate = libc::dup(source);
+                if duplicate == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                if duplicate != target {
+                    let copied = libc::dup2(duplicate, target);
+                    let error = io::Error::last_os_error();
+                    libc::close(duplicate);
+                    if copied == -1 {
+                        return Err(error);
+                    }
+                }
+                Ok(())
+            });
+        }
+    };
+    let mut reused = make_command();
+    assert_eq!(spawn(&mut reused).unwrap().wait().unwrap().code(), Some(1));
+    add_step(&mut reused);
+    let second = spawn(&mut reused).unwrap().wait().unwrap();
+    let mut plain = make_command();
+    add_step(&mut plain);
+    assert_eq!(
+        plain.status().unwrap().code(),
+        Some(0),
+        "the plain child must see the later descriptor"
+    );
+    assert_eq!(
+        second.code(),
+        Some(1),
+        "the newest step must remove the later descriptor"
+    );
 }
 
 #[test]

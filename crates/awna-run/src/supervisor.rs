@@ -61,13 +61,13 @@ pub(super) fn run_with_signal(
     if let Some(cwd) = &launch.cwd {
         command.current_dir(cwd);
     }
-    #[cfg(target_vendor = "apple")]
-    crate::child_fds::keep_only_stdio(&mut command);
     let start_guard = crate::start_lock::hold();
     if stopped(stop) {
         return Ran::Stopped;
     }
     let start = Instant::now();
+    #[cfg(target_os = "macos")]
+    crate::child_fds::keep_only_stdio(&mut command, &start_guard);
     let spawned = command.spawn();
     drop(start_guard);
     // Command retains explicit pipe writers, which must close before waiting for EOF.
