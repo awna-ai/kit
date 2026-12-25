@@ -9,6 +9,8 @@ mod second_copy;
 
 use awna_run::{Kill, Launch, Ran, Stderr, Stdin, Stdout, Tick, run};
 use std::{
+    io::{Read, Write},
+    os::fd::AsRawFd,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -222,18 +224,41 @@ fn a_spawn_takes_no_pipe_from_a_run() {
 
 #[test]
 fn a_run_takes_no_pipe_from_a_spawn() {
+    let output = answer_beside_a_run(|| {
+        awna_run::spawn(
+            std::process::Command::new("/bin/echo")
+                .arg("hi")
+                .stdout(std::process::Stdio::piped()),
+        )
+        .and_then(|child| child.wait_with_output())
+    })
+    .unwrap();
+    assert!(output.status.success(), "victim status: {}", output.status);
+    assert_eq!(output.stdout, b"hi\n");
+}
+
+#[test]
+fn a_run_takes_no_pipe_the_host_makes() {
+    let bytes = answer_beside_a_run(|| {
+        let (mut reader, mut writer) = awna_run::pipe()?;
+        writer.write_all(b"hi\n")?;
+        drop(writer);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        std::io::Result::Ok(bytes)
+    })
+    .unwrap();
+    assert_eq!(bytes, b"hi\n");
+}
+
+fn answer_beside_a_run<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> T {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (opened_tx, opened_rx) = mpsc::channel();
     let (close_tx, close_rx) = mpsc::channel();
     let (answer_tx, answer_rx) = mpsc::channel();
     let victim = thread::spawn(move || {
         pipe_window::arm(opened_tx, close_rx);
-        let answer = awna_run::spawn(
-            std::process::Command::new("/bin/echo")
-                .arg("hi")
-                .stdout(std::process::Stdio::piped()),
-        )
-        .and_then(|child| child.wait_with_output());
+        let answer = make();
         let _ = answer_tx.send(answer);
     });
     let opened = opened_rx.recv_timeout(Duration::from_secs(10)).is_ok();
@@ -271,12 +296,28 @@ fn a_run_takes_no_pipe_from_a_spawn() {
         assert!(still_running, "the neighbour ended before the answer check");
         assert!(matches!(neighbour.unwrap(), Ran::Stopped));
         victim.unwrap();
-        let output = answer
-            .expect("the spawn did not answer while the neighbour was running")
-            .unwrap();
-        assert!(output.status.success(), "victim status: {}", output.status);
-        assert_eq!(output.stdout, b"hi\n");
-    });
+        answer.expect("the victim did not answer while the neighbour was running")
+    })
+}
+
+#[test]
+fn a_hosts_pipe_is_closed_in_a_child() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (reader, writer) = awna_run::pipe().unwrap();
+    for fd in [reader.as_raw_fd(), writer.as_raw_fd()] {
+        // SAFETY: Both pipe ends remain open, and F_GETFD only reads descriptor flags.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        assert!(
+            flags >= 0,
+            "F_GETFD failed: {}",
+            std::io::Error::last_os_error()
+        );
+        assert_ne!(
+            flags & libc::FD_CLOEXEC,
+            0,
+            "the pipe end is not close-on-exec"
+        );
+    }
 }
 
 #[test]

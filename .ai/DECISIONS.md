@@ -79,5 +79,6 @@ tag is its own source and a consumer can link several copies of `awna-run`. The 
 four-byte layout are a contract between releases from 0.2.0 on. Changing either needs a new name and leaves old
 copies with a separate lock; a copy in a separately loaded dynamic library also has its own, since the
 linker can only merge copies in one binary. Other Unix targets keep a static mutex; Linux and the BSDs create
-close-on-exec pipes in one step. A child started any other way and pipes made outside the crate remain the
-host's responsibility.
+close-on-exec pipes in one step. A child started any other way remains the host's responsibility, and so
+does a pipe made outside the crate. A host that needs its own pipe makes it with `awna_run::pipe`, which
+holds the same lock; the lock itself is never handed out.

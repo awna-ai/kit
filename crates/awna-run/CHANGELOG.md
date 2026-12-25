@@ -2,6 +2,13 @@
 
 This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` (for example `awna-run-v0.1.0`).
 
+## 0.3.0 - 2026-12-25
+
+- Add `pipe` for a host that needs its own pipe. It makes the pipe under the start lock so a child started
+  through `run` or `spawn` cannot inherit it by accident on macOS. The lock itself is still never handed out.
+- Document how a host that starts a child its own way keeps unintended descriptors out of that child, using
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` with `posix_spawn` on Apple targets.
+
 ## 0.2.0 - 2026-12-25
 
 - Add `spawn` for a host or package that needs `Command` itself. It starts a child under the same lock as `run`

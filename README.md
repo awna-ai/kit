@@ -27,7 +27,7 @@ Each package is pinned by its own git tag, `<package>-vX.Y.Z`:
 
 ```toml
 [dependencies]
-awna-run = { git = "https://github.com/awna-ai/kit", tag = "awna-run-v0.2.0" }
+awna-run = { git = "https://github.com/awna-ai/kit", tag = "awna-run-v0.3.0" }
 ```
 
 Cargo fetches the repository and builds only the package you name and the kit packages it uses. A new release
