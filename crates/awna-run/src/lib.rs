@@ -31,17 +31,22 @@
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
 //! if there is one.
 //!
-//! Runs in one process start one at a time on every platform because macOS cannot make a
-//! pipe and mark it close-on-exec in one step. A start blocked in the operating system
-//! (a program or folder on a mount that does not answer) delays every other start in the
-//! process. That wait is not counted by [`Kill::timeout`], and a stop is seen only when it
-//! ends. The lock covers only children started through this copy of the crate. A child
+//! Runs in one process start one at a time on every platform, because macOS cannot make a
+//! pipe and mark it close-on-exec in one step. A start blocked in the operating system (a
+//! program or folder on a mount that does not answer) delays every other start in the
+//! process. That wait is not counted by [`Kill::timeout`], and a stop is seen only when
+//! it ends.
+//!
+//! On macOS the lock covers only children started through this copy of the crate. A child
 //! started any other way at the same moment (by the host, another version of this crate,
-//! or another package, including others in this workspace) can inherit a run's pipes,
-//! and a run's child can inherit theirs. The run can then end [`Ran::Unfinished`] or wait
-//! for its timeout. The other process holds the pipe itself, so it could read or write
-//! what passes through it. A host that needs to rule this out starts all its children
-//! through [`run`].
+//! or another package, including others in this workspace) can inherit a run's pipes, and
+//! a run's child can inherit a pipe made outside this crate. The other process then holds
+//! the pipe itself, so it could read or write what passes through it, and the run can end
+//! [`Ran::Unfinished`] or wait for its timeout. If the program is a name without a `/`
+//! and the launch sets `PATH`, the start itself can also wait until that other process
+//! exits, holding up every other start; an absolute program path avoids this. A host that
+//! needs to rule all of this out starts all its children through [`run`] and makes no
+//! pipes of its own.
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
@@ -230,7 +235,8 @@ pub enum Stdout {
     /// Refuses a final symlink.
     /// A missing output file is created before later files are checked, so a refused run can leave a new empty file behind.
     AppendLog(PathBuf),
-    /// Truncates after all files pass validation; a later spawn failure still leaves it empty.
+    /// Truncates after all files pass validation; a later spawn failure, or a stop while the run
+    /// waits to start, still leaves it empty.
     /// Requires a private, caller-owned regular file with one link and refuses a final symlink.
     /// New files have mode 0600.
     /// A missing output file is created before later files are checked, so a refused run can leave a new empty file behind.

@@ -4,10 +4,10 @@ This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` 
 
 ## 0.1.2 - 2026-12-24
 
-- A stop set while a run waits for its turn starts nothing.
 - Serialize pipe creation and child starts so a run on macOS keeps its captured output when another run starts
-  beside it, including when stderr shares stdout. Children started outside this copy of the crate can still
-  inherit a run's pipe; the crate's Limits describe how a host avoids this.
+  beside it, including when stderr shares stdout. A pipe can still pass between a run and a child started outside
+  this copy of the crate; the Limits say how a host avoids it.
+- A stop set while a run waits for its turn starts nothing.
 
 ## 0.1.1 - 2026-12-05
 
