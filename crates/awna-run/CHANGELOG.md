@@ -8,10 +8,15 @@ This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` 
   even when the host opens or accepts a socket at the same moment. A descriptor passed on purpose
   no longer arrives unless it is one of those three. A failed descriptor list or mark refuses the start.
 - Starts on macOS now use `fork` and `exec`, about twice as long (roughly 1.3 ms against 0.7 ms,
-  measured). While forked, a child can make a host's released `flock` look held. Every start now uses
-  an exec-error pipe, so a child started outside the crate can delay even an absolute-path start.
+  measured) in a small process, more in a host with many memory regions. While forked, a child can
+  make a host's released `flock` look held. Every start now uses an exec-error pipe, so a child
+  started outside the crate can delay even an absolute-path start.
 - Keep the start lock and `pipe`: older copies and children started another way can still inherit
-  descriptors. Reused commands share one descriptor list per process; only the newest added step scans it.
+  descriptors. Reused commands share one descriptor list per copy of the crate; only its newest added
+  step scans it.
+- On macOS a start now fails with `Operation not permitted` in a host sandbox that denies a process
+  information about itself. In a host that ignores SIGCHLD or reaps children itself, a missing program
+  or folder can panic inside the standard library. The Limits have the detail.
 
 ## 0.3.0 - 2026-12-25
 

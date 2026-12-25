@@ -92,14 +92,21 @@ its error pipe. A descriptor the host meant to pass must be stdin, stdout or std
 non-macOS Apple targets cannot all fork, so this step is macOS only.
 
 The child does this because macOS opens and accepts sockets before marking them close-on-exec, and a lock
-cannot cover connections opened by other libraries. One static list has `1 << 20` uninitialized entries,
-reached only through a raw pointer. The host never reads or writes it, reserving address space without touching
-its pages; each forked child writes its own copy-on-write copy. An atomic number identifies the newest step;
-older steps return immediately, before any system call, so only one scans, after any caller-added steps.
+cannot cover connections opened by other libraries. One static list per linked copy of the crate has
+`1 << 20` uninitialized entries, reached only through a raw pointer. Starts made by this crate leave the
+host's copy untouched, so it costs address space and no memory; each forked child writes its own copy-on-write
+copy. An atomic number identifies the newest step; older steps return immediately, before any system call,
+so only one scans per copy of the crate, after any caller-added steps. Two pinned tags linked into one binary
+have two lists and two counters, which is safe because the shared start lock covers both.
+One number belongs to one step. A `Command` is not `Clone`, and running its steps needs `&mut`, so at most one
+thread of a process can be in the newest step. The host itself gets here only by calling `exec` on a command
+already started through this crate.
 The number is taken and the child forked under one hold of the start lock: otherwise another thread's start
 could make this child's step look old and leave its descriptors unmarked. The step takes the lock's guard
 to require that order. The child only calls system calls, without allocation, locking, formatting or panicking.
-A failed, empty or full list, or a failed mark, refuses the start.
+A failed, empty or full list, or a failed mark, refuses the start. The child of a `spawn` call holds only
+its stdin, stdout and stderr. The step that does this works for this call only: starting the same command
+again any other way (`Command::spawn`, `status`, `output`, `exec`) can pass on what the host holds.
 
 Use `pre_exec`, not a separate `posix_spawn` path with `POSIX_SPAWN_CLOEXEC_DEFAULT`: a `Command` does not
 give its stdio back, so `spawn` could not use that path, and two ways to start would each need their own proof.

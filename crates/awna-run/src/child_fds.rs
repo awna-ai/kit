@@ -7,8 +7,9 @@ use std::{
 };
 
 const LIST_CAPACITY: usize = 1 << 20;
-// The host never reads or writes this list: it reserves address space without touching
-// its pages. Each forked child writes its own copy-on-write copy, reached only by raw pointer.
+// Starts made by this crate leave the host's copy untouched, so it costs address space
+// and no memory. Each forked child writes its own copy-on-write copy, reached only by
+// raw pointer.
 static mut LIST: [MaybeUninit<libc::proc_fdinfo>; LIST_CAPACITY] =
     [MaybeUninit::uninit(); LIST_CAPACITY];
 static NEWEST: AtomicU64 = AtomicU64::new(0);
@@ -26,8 +27,10 @@ fn keep_stdio_for_step(number: u64) -> io::Result<()> {
     if number != NEWEST.load(Ordering::Relaxed) {
         return Ok(());
     }
-    // SAFETY: Only the forked child's newest step reaches this process-local list.
-    // No host thread accesses it, and no other step borrows it during this call.
+    // SAFETY: One number belongs to one step. A Command is not Clone, and running its
+    // steps needs &mut, so at most one thread of a process can be in the newest step.
+    // The host itself gets here only by calling exec on a command already started
+    // through this crate.
     let buffer = unsafe { std::slice::from_raw_parts_mut((&raw mut LIST).cast(), LIST_CAPACITY) };
     mark_close_on_exec(buffer)
 }

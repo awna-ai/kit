@@ -25,8 +25,8 @@
 //!
 //! The host must not ignore SIGCHLD or reap children elsewhere (for example with
 //! `waitpid(-1)`). If it does, runs end [`Ran::Unfinished`] and descendants may keep running.
-//! On macOS a start whose program or folder is missing then panics inside the standard
-//! library instead of returning an error (measured with SIGCHLD ignored).
+//! On macOS a start whose program or folder is missing can then panic inside the
+//! standard library instead of returning an error (measured with SIGCHLD ignored).
 //!
 //! Outside macOS, only file descriptors opened close-on-exec stay out of the child.
 //! Rust opens its own descriptors that way, but a descriptor other host code opens without
@@ -402,8 +402,9 @@ impl fmt::Debug for Ran {
 /// For a host or package that needs to configure [`std::process::Command`] itself.
 /// tokio's `command.spawn_with(awna_run::spawn)` works too, in a build with
 /// `tokio_unstable`.
-/// On macOS only the newest of the command's added pre-exec steps scans descriptors,
-/// keeping only stdin, stdout and stderr in the executed child.
+/// On macOS the child of this call holds only its stdin, stdout and stderr. The step
+/// that does this works for this call only: starting the same command again any other
+/// way (`Command::spawn`, `status`, `output`, `exec`) can pass on what the host holds.
 pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Child> {
     let _guard = start_lock::hold();
     #[cfg(target_os = "macos")]
