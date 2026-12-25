@@ -28,6 +28,11 @@
 //!
 //! Only file descriptors opened close-on-exec stay out of the child. Rust opens its own
 //! descriptors that way, but a descriptor other host code opens without `O_CLOEXEC` is inherited.
+//! Runs in one process start one at a time because macOS cannot make a pipe and mark it
+//! close-on-exec in one step. The lock covers only children started through this copy of
+//! the crate. A child the host starts itself (or through another version of this crate)
+//! at the same moment can still inherit a run's pipe, and that run can end [`Ran::Unfinished`].
+//! A host avoids this by starting its children through [`run`].
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
 //! if there is one.
 //!
@@ -50,6 +55,7 @@ compile_error!("awna-run supports Unix only");
 
 mod group;
 mod output;
+mod start_lock;
 mod supervisor;
 
 use std::{

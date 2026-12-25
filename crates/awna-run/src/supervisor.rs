@@ -61,8 +61,10 @@ pub(super) fn run_with_signal(
     if let Some(cwd) = &launch.cwd {
         command.current_dir(cwd);
     }
+    let start_guard = crate::start_lock::hold();
     let start = Instant::now();
     let spawned = command.spawn();
+    drop(start_guard);
     // Command retains explicit pipe writers, which must close before waiting for EOF.
     drop(command);
     let mut child = match spawned {

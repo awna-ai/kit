@@ -118,7 +118,10 @@ impl Prepared {
                 let destination = if let Some(file) = &file {
                     file.try_clone()?.into()
                 } else if out_mode.is_some() {
-                    let (reader, writer) = io::pipe()?;
+                    let (reader, writer) = {
+                        let _guard = crate::start_lock::hold();
+                        io::pipe()?
+                    };
                     let clone = writer.try_clone()?;
                     shared = Some(reader);
                     shared_writer = Some(writer);

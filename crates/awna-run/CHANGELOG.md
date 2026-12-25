@@ -2,6 +2,12 @@
 
 This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` (for example `awna-run-v0.1.0`).
 
+## 0.1.2 - 2026-12-24
+
+- Serialize pipe creation and child starts so a run on macOS keeps its captured output when another run starts
+  beside it, including when stderr shares stdout. Children started outside this copy of the crate can still
+  inherit a run's pipe; the crate's Limits describe how a host avoids this.
+
 ## 0.1.1 - 2026-12-05
 
 - Require `libc` 0.2.191 or later, the first release that defines `F_SETNOSIGPIPE` for Apple targets. With an
