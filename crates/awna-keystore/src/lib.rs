@@ -8,6 +8,13 @@
 //!
 //! # Limits
 //!
+//! Child starts take the lock in `awna-run` 0.2.0 or later. On macOS a child the
+//! host starts any other way at the same moment can still inherit the pipe the
+//! secret passes through and could read it. A host rules this out by starting its
+//! children through `awna_run::run` or `awna_run::spawn` from `awna-run` 0.2.0 or
+//! later. A host on 0.1.x has a separate lock, so its children can still inherit
+//! these pipes. A start blocked in the operating system delays the other starts.
+//!
 //! - The macOS `security` program runs with no timeout, so a locked keychain can keep a call waiting on its prompt.
 //! - Values are wiped where this crate holds them, but the standard library's output buffer and the Windows and
 //!   Linux stores may keep copies this crate cannot reach.

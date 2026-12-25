@@ -88,12 +88,13 @@ fn store_line(item: &Item, value: &Secret) -> Zeroizing<String> {
 
 impl CredentialStore for SecurityCli {
     fn find(&self, item: &Item) -> Result<Option<Secret>, Error> {
-        let output = self
-            .item_command("find-generic-password", item)
-            .arg("-w")
-            .stdout(Stdio::piped())
-            .output()
-            .map_err(|_| Self::failed(item, "find", "could not run"))?;
+        let output = awna_run::spawn(
+            self.item_command("find-generic-password", item)
+                .arg("-w")
+                .stdout(Stdio::piped()),
+        )
+        .and_then(|child| child.wait_with_output())
+        .map_err(|_| Self::failed(item, "find", "could not run"))?;
         let mut bytes = Zeroizing::new(output.stdout);
         if output.status.code() == Some(44) {
             return Ok(None);
@@ -120,9 +121,8 @@ impl CredentialStore for SecurityCli {
         }
     }
     fn exists(&self, item: &Item) -> Result<bool, Error> {
-        let status = self
-            .item_command("find-generic-password", item)
-            .status()
+        let status = awna_run::spawn(&mut self.item_command("find-generic-password", item))
+            .and_then(|mut child| child.wait())
             .map_err(|_| Self::failed(item, "exists", "could not run"))?;
         match status.code() {
             Some(0) => Ok(true),
@@ -139,11 +139,7 @@ impl CredentialStore for SecurityCli {
         if line.len() > Self::MAX_LINE {
             return Err(Error::NotStorable);
         }
-        let mut child = self
-            .command()
-            .arg("-i")
-            .stdin(Stdio::piped())
-            .spawn()
+        let mut child = awna_run::spawn(self.command().arg("-i").stdin(Stdio::piped()))
             .map_err(|_| Self::failed(item, "store", "could not run"))?;
         // Taking ownership closes stdin before waiting, including when writing fails.
         let written = match child.stdin.take() {
@@ -164,9 +160,8 @@ impl CredentialStore for SecurityCli {
         read_back(self, item, value)
     }
     fn delete(&self, item: &Item) -> Result<(), Error> {
-        let status = self
-            .item_command("delete-generic-password", item)
-            .status()
+        let status = awna_run::spawn(&mut self.item_command("delete-generic-password", item))
+            .and_then(|mut child| child.wait())
             .map_err(|_| Self::failed(item, "delete", "could not run"))?;
         match status.code() {
             Some(0 | 44) => Ok(()),

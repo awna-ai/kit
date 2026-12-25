@@ -15,13 +15,14 @@ pub(crate) fn run(
     verb: &'static str,
     timeout: Duration,
 ) -> Result<Output, ManagerError> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(spawn_error)?;
+    let mut child = awna_run::spawn(
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(spawn_error)?;
     let start = Instant::now();
     let result = collect(&mut child, verb, start, timeout);
     if result.is_err() {

@@ -2,6 +2,14 @@
 
 This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` (for example `awna-run-v0.1.0`).
 
+## 0.2.0 - 2026-12-25
+
+- Add `spawn` for a host or package that needs `Command` itself. It starts a child under the same lock as `run`
+  without supervising it.
+- On Apple targets every copy from this version on shares one start lock through a merged weak symbol, even when
+  packages are pinned at different tags. Copies of 0.1.x keep their own lock. Children started any other way and
+  pipes made outside the crate remain outside this protection.
+
 ## 0.1.2 - 2026-12-24
 
 - Serialize pipe creation and child starts so a run on macOS keeps its captured output when another run starts

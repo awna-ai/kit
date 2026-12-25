@@ -2,6 +2,14 @@
 
 This package is versioned on its own. Its releases are tagged `awna-launch-vX.Y.Z` (for example `awna-launch-v0.1.0`).
 
+## 0.3.1 - 2026-12-25
+
+- Start `launchctl` and `systemctl` through the start lock in `awna-run` 0.2.0 or later, so on macOS
+  children started through `awna_run::run` or `awna_run::spawn` cannot inherit the command's output pipes. A
+  host starting a child any other way at the same moment can still let it inherit and read a pipe. A host on
+  0.1.x has a separate lock, so its children can still inherit these pipes. A blocked start delays the other
+  starts.
+
 ## 0.3.0
 
 - Run Linux interval units as a oneshot service plus a timer. `apply` enables the timer; `remove` disables it and deletes both files.

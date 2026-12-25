@@ -1,9 +1,15 @@
 [package]
 name = "awna-launch"
-version = "0.3.0"
+version = "0.3.1"
 description = "Service install and control: render launchd and systemd user units, load, unload and restart them."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
+
+[dependencies]
+awna-run = { path = "../awna-run" }
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+libc = "0.2.191"

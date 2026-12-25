@@ -1,6 +1,6 @@
 [package]
 name = "awna-keystore"
-version = "0.2.0"
+version = "0.2.1"
 description = "A credential store: secrets that never print, with a system keychain backend and an in-memory store."
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,14 @@ publish = false
 keyring-core = "1"
 zeroize = "1"
 
+[target.'cfg(unix)'.dependencies]
+awna-run = { path = "../awna-run" }
+
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+libc = "0.2.191"

@@ -199,9 +199,11 @@ dependencies = [
 
 [[package]]
 name = "awna-keystore"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "awna-run",
  "keyring-core",
+ "libc",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
@@ -209,11 +211,15 @@ dependencies = [
 
 [[package]]
 name = "awna-launch"
-version = "0.3.0"
+version = "0.3.1"
+dependencies = [
+ "awna-run",
+ "libc",
+]
 
 [[package]]
 name = "awna-run"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "libc",
  "zeroize",

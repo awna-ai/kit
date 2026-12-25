@@ -31,22 +31,25 @@
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
 //! if there is one.
 //!
-//! Runs in one process start one at a time on every platform, because macOS cannot make a
-//! pipe and mark it close-on-exec in one step. A start blocked in the operating system (a
-//! program or folder on a mount that does not answer) delays every other start in the
-//! process. That wait is not counted by [`Kill::timeout`], and a stop is seen only when
-//! it ends.
+//! Children started through [`run`] or [`spawn`] take turns on every platform, because
+//! macOS cannot make a pipe and mark it close-on-exec in one step. A start blocked in the
+//! operating system (a program or folder on a mount that does not answer) delays the
+//! other starts. That wait is not counted by [`Kill::timeout`], and a stop is seen only
+//! when it ends.
 //!
-//! On macOS the lock covers only children started through this copy of the crate. A child
-//! started any other way at the same moment (by the host, another version of this crate,
-//! or another package, including others in this workspace) can inherit a run's pipes, and
-//! a run's child can inherit a pipe made outside this crate. The other process then holds
-//! the pipe itself, so it could read or write what passes through it, and the run can end
-//! [`Ran::Unfinished`] or wait for its timeout. If the program is a name without a `/`
-//! and the launch sets `PATH`, the start itself can also wait until that other process
-//! exits, holding up every other start; an absolute program path avoids this. A host that
-//! needs to rule all of this out starts all its children through [`run`] and makes no
-//! pipes of its own.
+//! On macOS every copy of this crate from 0.2.0 on in one program shares the lock, so an
+//! app may pin several packages that use it at different tags. A copy of 0.1.x has a lock
+//! of its own, and so does a copy inside a separately loaded dynamic library, because the
+//! linker can only merge copies in one binary.
+//!
+//! On macOS a child started any other way at the same moment can inherit a run's pipes,
+//! and a child started through this crate can inherit a pipe made outside it. The other
+//! process then holds the pipe itself, so it could read or write what passes through it,
+//! and the run can end [`Ran::Unfinished`] or wait for its timeout. If the program is a
+//! name without a `/` and the launch sets `PATH`, the start itself can also wait until
+//! that other process exits, holding up every other start; an absolute program path
+//! avoids this. A host that needs to rule all of this out starts all its children
+//! through [`run`] or [`spawn`] and makes no pipes of its own.
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
@@ -370,6 +373,13 @@ impl fmt::Debug for Ran {
             Self::NotStarted(error) => f.debug_tuple("NotStarted").field(error).finish(),
         }
     }
+}
+
+/// Starts a child under the same start lock as [`run`], without supervising it.
+/// For a host or package that needs to configure [`std::process::Command`] itself.
+pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+    let _guard = start_lock::hold();
+    command.spawn()
 }
 
 /// Runs one child until it exits, is stopped, or reaches its timeout.

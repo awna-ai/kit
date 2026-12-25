@@ -22,6 +22,15 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Limits
+//!
+//! Child starts take the lock in `awna-run` 0.2.0 or later. On macOS a child the
+//! host starts any other way at the same moment can still inherit a command's pipe
+//! and could read its output. A host rules this out by starting its children
+//! through `awna_run::run` or `awna_run::spawn` from `awna-run` 0.2.0 or later. A
+//! host on 0.1.x has a separate lock, so its children can still inherit these
+//! pipes. A start blocked in the operating system delays the other starts.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
