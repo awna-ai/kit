@@ -26,8 +26,11 @@
 //! The host must not ignore SIGCHLD or reap children elsewhere (for example with
 //! `waitpid(-1)`). If it does, runs end [`Ran::Unfinished`] and descendants may keep running.
 //!
-//! Only file descriptors opened close-on-exec stay out of the child. Rust opens its own
-//! descriptors that way, but a descriptor other host code opens without `O_CLOEXEC` is inherited.
+//! Outside Apple targets, only file descriptors opened close-on-exec stay out of the child.
+//! Rust opens its own descriptors that way, but a descriptor other host code opens without
+//! `O_CLOEXEC` is inherited. On Apple targets a child holds only its stdin, stdout and stderr,
+//! whatever the host opened and however. A descriptor the host means to pass must be one
+//! of those three.
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
 //! if there is one.
 //!
@@ -46,18 +49,23 @@
 //! of its own, and so does a copy inside a separately loaded dynamic library, because the
 //! linker can only merge copies in one binary.
 //!
-//! On macOS a child started any other way at the same moment can inherit a run's pipes,
-//! and a child started through this crate can inherit a pipe the host makes without
-//! [`pipe`]. The other process then holds the pipe itself, so it could read or write
-//! what passes through it, and the run can end [`Ran::Unfinished`] or wait for its
-//! timeout. If the program is a name without a `/` and the launch sets `PATH`, the
-//! start itself can also wait until that other process exits, holding up every other
-//! start; an absolute program path avoids this. A host that needs to rule all of this
-//! out starts all its children through [`run`] or [`spawn`] linked into the same binary
-//! and makes its own pipes with [`pipe`]. A host that must start a child some other way
-//! has to make sure that child inherits only the descriptors meant for it (on Apple
-//! targets, the `POSIX_SPAWN_CLOEXEC_DEFAULT` flag of `posix_spawn`), because that
-//! start does not take the lock.
+//! The lock and [`pipe`] are still needed on Apple targets: a child started by an older
+//! copy of the crate, or any other way, can still take a pipe or socket made at the same
+//! moment. That child could read or write what passes through it, and a run can end
+//! [`Ran::Unfinished`] or wait for its timeout. Every start on Apple targets now reports
+//! a failed exec through a pipe, so any start can wait for another process started outside
+//! the crate at the same moment that holds that pipe, holding up every other start.
+//! An absolute program path no longer avoids this wait. A host that needs to rule this
+//! out starts all its children through [`run`] or [`spawn`] from 0.4.0 or later linked
+//! into the same binary and makes its own pipes with [`pipe`]. A host that must start a
+//! child some other way has to make sure that child inherits only the descriptors meant
+//! for it (on Apple targets, the `POSIX_SPAWN_CLOEXEC_DEFAULT` flag of `posix_spawn`),
+//! because that start does not take the lock.
+//!
+//! On Apple targets a start goes through `fork` and `exec` instead of `posix_spawn`.
+//! It takes about twice as long (roughly 1.3 ms against 0.7 ms, measured). For that
+//! moment the child shares every open file of the host, so an `flock` the host has
+//! just let go of can look held.
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
@@ -76,6 +84,8 @@
 #[cfg(not(unix))]
 compile_error!("awna-run supports Unix only");
 
+#[cfg(target_vendor = "apple")]
+mod child_fds;
 mod group;
 mod output;
 mod start_lock;
@@ -387,7 +397,11 @@ impl fmt::Debug for Ran {
 /// For a host or package that needs to configure [`std::process::Command`] itself.
 /// tokio's `command.spawn_with(awna_run::spawn)` works too, in a build with
 /// `tokio_unstable`.
+/// On Apple targets the command gains a pre-exec step each time it is started,
+/// keeping only stdin, stdout and stderr in the executed child.
 pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+    #[cfg(target_vendor = "apple")]
+    child_fds::keep_only_stdio(command);
     let _guard = start_lock::hold();
     command.spawn()
 }

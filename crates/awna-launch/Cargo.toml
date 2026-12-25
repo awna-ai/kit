@@ -1,6 +1,6 @@
 [package]
 name = "awna-launch"
-version = "0.3.1"
+version = "0.3.2"
 description = "Service install and control: render launchd and systemd user units, load, unload and restart them."
 edition.workspace = true
 rust-version.workspace = true

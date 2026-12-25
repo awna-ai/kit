@@ -1,18 +1,21 @@
 //! Keychain commands and supervised runs must not inherit each other's pipes.
 #![cfg(target_vendor = "apple")]
 
+#[path = "../../awna-run/tests/older_copy/mod.rs"]
+mod older_copy;
 #[path = "../../awna-run/tests/pipe_window/mod.rs"]
 mod pipe_window;
 
 use awna_keystore::{CredentialStore, Item, Secret, SecurityCli};
-use awna_run::{Kill, Launch, Ran, Stderr, Stdin, Stdout, Tick, run};
+use awna_run::{Kill, Launch, Ran, Stderr, Stdin, Stdout, run};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -79,42 +82,38 @@ fn beside_run<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static)
         let _ = answer_tx.send(operation());
     });
     let opened = opened_rx.recv_timeout(Duration::from_secs(10)).is_ok();
-    let stop = AtomicBool::new(false);
     let (started_tx, started_rx) = mpsc::channel();
-    thread::scope(|scope| {
-        let neighbour = scope.spawn(|| {
-            let mut report_started = |_| {
-                let _ = started_tx.send(());
-            };
-            run(
-                &Launch::new("/bin/sleep").arg("30"),
-                Stdin::Null,
-                Stdout::Null,
-                Stderr::Null,
-                Kill::after(Duration::from_secs(30)),
-                Some(&stop),
-                Some(Tick {
-                    every: Duration::from_secs(30),
-                    call: &mut report_started,
-                }),
-            )
-        });
-        let started = started_rx.recv_timeout(Duration::from_millis(500)).is_ok();
-        let _ = close_tx.send(());
-        let started = started || started_rx.recv_timeout(Duration::from_secs(5)).is_ok();
-        let answer = answer_rx.recv_timeout(Duration::from_secs(5));
-        let still_running = !neighbour.is_finished();
-        stop.store(true, Ordering::Relaxed);
-        let neighbour = neighbour.join();
-        let victim = victim.join();
+    let neighbour = thread::spawn(move || {
+        let child = older_copy::spawn(
+            Command::new("/bin/sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
+        let _ = started_tx.send(());
+        child
+    });
+    let started = started_rx.recv_timeout(Duration::from_millis(500)).is_ok();
+    let _ = close_tx.send(());
+    let started = started || started_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+    let answer = answer_rx.recv_timeout(Duration::from_secs(5));
+    let cleanup = neighbour.join().map(|child| {
+        child.map(|mut child| {
+            let still_running = matches!(child.try_wait(), Ok(None));
+            let _ = child.kill();
+            (still_running, child.wait())
+        })
+    });
+    let victim = victim.join();
 
-        assert!(opened, "the pipe window was not opened");
-        assert!(started, "the neighbour did not start");
-        assert!(still_running, "the neighbour ended before the answer check");
-        assert!(matches!(neighbour.unwrap(), Ran::Stopped));
-        victim.unwrap();
-        answer.expect("the secret operation did not answer while the neighbour was running")
-    })
+    assert!(opened, "the pipe window was not opened");
+    assert!(started, "the neighbour did not start");
+    let (still_running, status) = cleanup.expect("neighbour thread panicked").unwrap();
+    status.unwrap();
+    assert!(still_running, "the neighbour ended before the answer check");
+    victim.unwrap();
+    answer.expect("the secret operation did not answer while the neighbour was running")
 }
 
 #[test]

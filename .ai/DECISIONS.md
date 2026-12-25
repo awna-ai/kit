@@ -82,3 +82,25 @@ linker can only merge copies in one binary. Other Unix targets keep a static mut
 close-on-exec pipes in one step. A child started any other way remains the host's responsibility, and so
 does a pipe made outside the crate. A host that needs its own pipe makes it with `awna_run::pipe`, which
 holds the same lock; the lock itself is never handed out.
+
+## D11: a child holds only its stdio on Apple targets
+
+Every `run` and `spawn` adds a `pre_exec` step that lists the forked child's own descriptors with
+`proc_pidinfo(getpid(), PROC_PIDLISTFDS, ...)` after stdio is set up and marks every descriptor above 2
+`FD_CLOEXEC`. It marks rather than closes so the standard library can still report a failed exec through
+its error pipe. A descriptor the host meant to pass must be stdin, stdout or stderr. Other targets are unchanged.
+
+The child does this because macOS opens and accepts sockets before marking them close-on-exec, and a lock
+cannot cover connections opened by other libraries. The list buffer has capacity for `1 << 20` entries,
+allocated in the parent with its pages untouched. The child only calls system calls, without allocation,
+locking, formatting or panicking. A failed, empty or full list, or a failed mark, refuses the start.
+
+Use `pre_exec`, not a separate `posix_spawn` path with `POSIX_SPAWN_CLOEXEC_DEFAULT`: a `Command` does not
+give its stdio back, so `spawn` could not use that path, and two ways to start would each need their own proof.
+Reusing a `Command` adds the step each time; 100 steps took 0.7 ms, measured. A start now uses `fork` and
+`exec` instead of `posix_spawn`, about twice as long (roughly 1.3 ms against 0.7 ms, measured). For that
+moment the child shares every open file of the host, so an `flock` the host has just let go of can look held.
+Every start now reports a failed exec through a pipe, so a process started outside the crate at the same
+moment that holds that pipe can delay any start; an absolute program path no longer avoids the wait.
+The start lock, its symbol and `pipe` stay unchanged: older copies and children started another way can
+still take a pipe or socket made at the same moment.

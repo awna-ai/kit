@@ -61,6 +61,8 @@ pub(super) fn run_with_signal(
     if let Some(cwd) = &launch.cwd {
         command.current_dir(cwd);
     }
+    #[cfg(target_vendor = "apple")]
+    crate::child_fds::keep_only_stdio(&mut command);
     let start_guard = crate::start_lock::hold();
     if stopped(stop) {
         return Ran::Stopped;

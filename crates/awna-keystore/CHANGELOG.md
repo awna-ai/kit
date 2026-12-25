@@ -2,6 +2,12 @@
 
 This package is versioned on its own. Its releases are tagged `awna-keystore-vX.Y.Z` (for example `awna-keystore-v0.1.0`).
 
+## 0.2.2 - 2026-12-25
+
+- Use `awna-run` 0.4.0 so on Apple targets each `security` child holds only its stdio, leaving behind
+  every other host descriptor, including a socket opened or accepted at the same moment. Starts now
+  use `fork` and `exec`; a child started outside the crate can still inherit the secret pipe.
+
 ## 0.2.1 - 2026-12-25
 
 - Start every `security` child through the start lock in `awna-run` 0.2.0 or later, so on macOS a child

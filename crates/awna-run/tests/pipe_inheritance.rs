@@ -2,15 +2,14 @@
 //! Both ordinary capture and stderr sharing must close their pipes when the child exits.
 #![cfg(target_vendor = "apple")]
 
+mod older_copy;
 mod pipe_window;
-// A second copy of the lock's source, as an app gets when it pins two packages at two tags.
-#[path = "../src/start_lock.rs"]
-mod second_copy;
 
 use awna_run::{Kill, Launch, Ran, Stderr, Stdin, Stdout, Tick, run};
 use std::{
     io::{Read, Write},
     os::fd::AsRawFd,
+    process::{Command, Stdio},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -25,13 +24,7 @@ use std::{
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn keeps_output(launch: Launch, stderr: Stderr, expected: &[u8]) {
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (opened_tx, opened_rx) = mpsc::channel();
-    let (close_tx, close_rx) = mpsc::channel();
-    let victim = thread::spawn(move || {
-        pipe_window::arm(opened_tx, close_rx);
+    let answer = answer_beside_a_run(move || {
         run(
             &launch,
             Stdin::Null,
@@ -42,51 +35,13 @@ fn keeps_output(launch: Launch, stderr: Stderr, expected: &[u8]) {
             None,
         )
     });
-    opened_rx.recv_timeout(Duration::from_secs(10)).expect(
-        "the pipe override never reported opened; the inheritance window was not exercised",
-    );
-
-    let stop = AtomicBool::new(false);
-    let (started_tx, started_rx) = mpsc::channel();
-    thread::scope(|scope| {
-        let neighbour = scope.spawn(|| {
-            let mut report_started = |_| {
-                let _ = started_tx.send(());
-            };
-            run(
-                &Launch::new("/bin/sleep").arg("30"),
-                Stdin::Null,
-                Stdout::Null,
-                Stderr::Null,
-                Kill::after(Duration::from_secs(30)),
-                Some(&stop),
-                Some(Tick {
-                    every: Duration::from_secs(30),
-                    call: &mut report_started,
-                }),
-            )
-        });
-        let started = started_rx.recv_timeout(Duration::from_millis(500)).is_ok();
-        let _ = close_tx.send(());
-        let victim = victim.join();
-        let started = started || started_rx.recv_timeout(Duration::from_secs(10)).is_ok();
-        stop.store(true, Ordering::Relaxed);
-        let neighbour = neighbour.join();
-
-        match victim.expect("victim thread panicked") {
-            Ran::Finished { status, stdout, .. } => {
-                assert!(status.success(), "victim status: {status}");
-                assert_eq!(stdout, expected);
-            }
-            other => panic!("victim must finish with its captured output, got {other:?}"),
+    match answer {
+        Ran::Finished { status, stdout, .. } => {
+            assert!(status.success(), "victim status: {status}");
+            assert_eq!(stdout, expected);
         }
-        let neighbour = neighbour.expect("neighbour thread panicked");
-        assert!(matches!(neighbour, Ran::Stopped), "{neighbour:?}");
-        assert!(
-            started,
-            "the neighbour never reported that its child started"
-        );
-    });
+        other => panic!("victim must finish with its captured output, got {other:?}"),
+    }
 }
 
 #[test]
@@ -262,42 +217,38 @@ fn answer_beside_a_run<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'sta
         let _ = answer_tx.send(answer);
     });
     let opened = opened_rx.recv_timeout(Duration::from_secs(10)).is_ok();
-    let stop = AtomicBool::new(false);
     let (started_tx, started_rx) = mpsc::channel();
-    thread::scope(|scope| {
-        let neighbour = scope.spawn(|| {
-            let mut report_started = |_| {
-                let _ = started_tx.send(());
-            };
-            run(
-                &Launch::new("/bin/sleep").arg("30"),
-                Stdin::Null,
-                Stdout::Null,
-                Stderr::Null,
-                Kill::after(Duration::from_secs(30)),
-                Some(&stop),
-                Some(Tick {
-                    every: Duration::from_secs(30),
-                    call: &mut report_started,
-                }),
-            )
-        });
-        let started = started_rx.recv_timeout(Duration::from_millis(500)).is_ok();
-        let _ = close_tx.send(());
-        let started = started || started_rx.recv_timeout(Duration::from_secs(5)).is_ok();
-        let answer = answer_rx.recv_timeout(Duration::from_secs(5));
-        let still_running = !neighbour.is_finished();
-        stop.store(true, Ordering::Relaxed);
-        let neighbour = neighbour.join();
-        let victim = victim.join();
+    let neighbour = thread::spawn(move || {
+        let child = older_copy::spawn(
+            Command::new("/bin/sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
+        let _ = started_tx.send(());
+        child
+    });
+    let started = started_rx.recv_timeout(Duration::from_millis(500)).is_ok();
+    let _ = close_tx.send(());
+    let started = started || started_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+    let answer = answer_rx.recv_timeout(Duration::from_secs(5));
+    let cleanup = neighbour.join().map(|child| {
+        child.map(|mut child| {
+            let still_running = matches!(child.try_wait(), Ok(None));
+            let _ = child.kill();
+            (still_running, child.wait())
+        })
+    });
+    let victim = victim.join();
 
-        assert!(opened, "the pipe window was not opened");
-        assert!(started, "the neighbour did not start");
-        assert!(still_running, "the neighbour ended before the answer check");
-        assert!(matches!(neighbour.unwrap(), Ran::Stopped));
-        victim.unwrap();
-        answer.expect("the victim did not answer while the neighbour was running")
-    })
+    assert!(opened, "the pipe window was not opened");
+    assert!(started, "the neighbour did not start");
+    let (still_running, status) = cleanup.expect("neighbour thread panicked").unwrap();
+    status.unwrap();
+    assert!(still_running, "the neighbour ended before the answer check");
+    victim.unwrap();
+    answer.expect("the victim did not answer while the neighbour was running")
 }
 
 #[test]
@@ -323,7 +274,7 @@ fn a_hosts_pipe_is_close_on_exec() {
 #[test]
 fn every_copy_of_the_crate_shares_one_lock() {
     spawn_waits_for_unlock(|| {
-        let guard = second_copy::hold();
+        let guard = older_copy::hold();
         move || drop(guard)
     });
 }

@@ -2,6 +2,17 @@
 
 This package is versioned on its own. Its releases are tagged `awna-run-vX.Y.Z` (for example `awna-run-v0.1.0`).
 
+## 0.4.0 - 2026-12-25
+
+- On Apple targets every child started by `run` or `spawn` holds only its stdin, stdout and stderr,
+  even when the host opens or accepts a socket at the same moment. A descriptor passed on purpose
+  no longer arrives unless it is one of those three. A failed descriptor list or mark refuses the start.
+- Starts on Apple targets now use `fork` and `exec`, about twice as long (roughly 1.3 ms against 0.7 ms,
+  measured). While forked, a child can make a host's released `flock` look held. Every start now uses
+  an exec-error pipe, so a child started outside the crate can delay even an absolute-path start.
+- Keep the start lock and `pipe`: older copies and children started another way can still inherit
+  descriptors. A reused `Command` gains another pre-exec step each time it is started.
+
 ## 0.3.0 - 2026-12-25
 
 - Add `pipe` for a host that needs its own pipe. It makes the pipe under the start lock so a child started
