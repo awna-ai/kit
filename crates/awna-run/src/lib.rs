@@ -31,11 +31,13 @@
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
 //! if there is one.
 //!
-//! Children started through [`run`] or [`spawn`] take turns on every platform, because
-//! macOS cannot make a pipe and mark it close-on-exec in one step. A start blocked in the
-//! operating system (a program or folder on a mount that does not answer) delays the
-//! other starts. That wait is not counted by [`Kill::timeout`], and a stop is seen only
-//! when it ends.
+//! Children started through [`run`] or [`spawn`] take turns on every platform (per copy
+//! of the crate outside Apple targets), because macOS cannot make a pipe and mark it
+//! close-on-exec in one step. A start blocked in the operating system (a program or
+//! folder on a mount that does not answer) delays the other starts. That wait is not
+//! counted by [`Kill::timeout`], and a stop is seen only when it ends. A host that calls
+//! `fork` without `exec` while a start is in flight leaves the lock held in the forked
+//! copy, which must then start no child through this crate.
 //!
 //! On macOS every copy of this crate from 0.2.0 on in one program shares the lock, so an
 //! app may pin several packages that use it at different tags. A copy of 0.1.x has a lock
@@ -49,7 +51,7 @@
 //! name without a `/` and the launch sets `PATH`, the start itself can also wait until
 //! that other process exits, holding up every other start; an absolute program path
 //! avoids this. A host that needs to rule all of this out starts all its children
-//! through [`run`] or [`spawn`] and makes no pipes of its own.
+//! through [`run`] or [`spawn`] linked into the same binary and makes no pipes of its own.
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
@@ -377,6 +379,7 @@ impl fmt::Debug for Ran {
 
 /// Starts a child under the same start lock as [`run`], without supervising it.
 /// For a host or package that needs to configure [`std::process::Command`] itself.
+/// An async command can use it too, for example tokio's `command.spawn_with(awna_run::spawn)`.
 pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Child> {
     let _guard = start_lock::hold();
     command.spawn()

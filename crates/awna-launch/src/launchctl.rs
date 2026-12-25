@@ -20,6 +20,7 @@ pub struct Launchctl {
 
 impl Launchctl {
     /// Uses the given executable with 15 seconds per command and 60 seconds for unloading.
+    /// The wait to start the command is outside these timeouts.
     pub fn new(program: impl Into<PathBuf>, uid: u32) -> Self {
         Self {
             program: program.into(),
@@ -50,6 +51,7 @@ impl Launchctl {
     }
 
     /// Sets the general command timeout and the separate timeout for unloading.
+    /// The wait to start the command is outside these timeouts.
     pub fn with_timeouts(mut self, timeout: Duration, unload_timeout: Duration) -> Self {
         self.timeout = timeout;
         self.unload_timeout = unload_timeout;

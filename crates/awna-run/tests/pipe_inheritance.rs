@@ -281,8 +281,32 @@ fn a_run_takes_no_pipe_from_a_spawn() {
 
 #[test]
 fn every_copy_of_the_crate_shares_one_lock() {
+    spawn_waits_for_unlock(|| {
+        let guard = second_copy::hold();
+        move || drop(guard)
+    });
+}
+
+#[test]
+fn the_shared_lock_keeps_its_name() {
+    // Released versions share the lock by this name alone.
+    unsafe extern "C" {
+        #[link_name = "awna_run_start_lock_v1"]
+        static mut SHARED_START: libc::os_unfair_lock;
+    }
+    spawn_waits_for_unlock(|| {
+        // SAFETY: The released symbol is an aligned, zero-initialized os_unfair_lock.
+        unsafe { libc::os_unfair_lock_lock(&raw mut SHARED_START) };
+        || {
+            // SAFETY: This thread owns the lock and releases it exactly once.
+            unsafe { libc::os_unfair_lock_unlock(&raw mut SHARED_START) };
+        }
+    });
+}
+
+fn spawn_waits_for_unlock<F: FnOnce()>(hold: impl FnOnce() -> F) {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let guard = second_copy::hold();
+    let unlock = hold();
     let (ready_tx, ready_rx) = mpsc::channel();
     let (started_tx, started_rx) = mpsc::channel();
     let neighbour = thread::spawn(move || {
@@ -293,7 +317,7 @@ fn every_copy_of_the_crate_shares_one_lock() {
     let ready = ready_rx.recv_timeout(Duration::from_secs(5)).is_ok();
     let early_child = started_rx.recv_timeout(Duration::from_millis(300));
     let blocked = matches!(early_child, Err(mpsc::RecvTimeoutError::Timeout));
-    drop(guard);
+    unlock();
     let child = early_child.or_else(|_| started_rx.recv_timeout(Duration::from_secs(5)));
     let status = child.map(|child| child.and_then(|mut child| child.wait()));
     let neighbour = neighbour.join();
@@ -306,5 +330,5 @@ fn every_copy_of_the_crate_shares_one_lock() {
             .unwrap()
             .success()
     );
-    assert!(blocked, "the second copy did not block the spawn");
+    assert!(blocked, "the held lock did not block the spawn");
 }

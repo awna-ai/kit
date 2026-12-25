@@ -23,6 +23,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("awna-launch-pipes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).unwrap();
         let program = dir.join("control");
         fs::write(

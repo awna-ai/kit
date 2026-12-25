@@ -34,6 +34,7 @@ impl Fixture {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).unwrap();
         let program = dir.join("security");
         fs::write(

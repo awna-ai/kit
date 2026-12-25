@@ -5,10 +5,11 @@ This package is versioned on its own. Its releases are tagged `awna-launch-vX.Y.
 ## 0.3.1 - 2026-12-25
 
 - Start `launchctl` and `systemctl` through the start lock in `awna-run` 0.2.0 or later, so on macOS
-  children started through `awna_run::run` or `awna_run::spawn` cannot inherit the command's output pipes. A
-  host starting a child any other way at the same moment can still let it inherit and read a pipe. A host on
-  0.1.x has a separate lock, so its children can still inherit these pipes. A blocked start delays the other
-  starts.
+  children started through `awna_run::run` or `awna_run::spawn` linked into the same binary cannot inherit
+  the command's output pipes. A host starting a child any other way at the same moment can still let it
+  inherit and read a pipe. A host on 0.1.x or a separately loaded dynamic library has a separate lock, so
+  its children can still inherit these pipes. A blocked start delays the other starts. The wait to start
+  `launchctl` or `systemctl` is outside the configured command timeout.
 
 ## 0.3.0
 

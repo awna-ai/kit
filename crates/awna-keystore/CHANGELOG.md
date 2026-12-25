@@ -5,10 +5,10 @@ This package is versioned on its own. Its releases are tagged `awna-keystore-vX.
 ## 0.2.1 - 2026-12-25
 
 - Start every `security` child through the start lock in `awna-run` 0.2.0 or later, so on macOS a child
-  started through `awna_run::run` or `awna_run::spawn` cannot inherit the pipe the secret passes through. A
-  host starting a child any other way at the same moment can still let it inherit and read that pipe. A host
-  on 0.1.x has a separate lock, so its children can still inherit these pipes. A blocked start delays the
-  other starts.
+  started through `awna_run::run` or `awna_run::spawn` linked into the same binary cannot inherit the pipe
+  the secret passes through. A host starting a child any other way at the same moment can still let it
+  inherit and read that pipe. A host on 0.1.x or a separately loaded dynamic library has a separate lock,
+  so its children can still inherit these pipes. A blocked start delays the other starts.
 
 ## 0.2.0 - 2026-12-05
 

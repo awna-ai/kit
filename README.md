@@ -30,8 +30,8 @@ Each package is pinned by its own git tag, `<package>-vX.Y.Z`:
 awna-run = { git = "https://github.com/awna-ai/kit", tag = "awna-run-v0.2.0" }
 ```
 
-Cargo fetches the repository and builds only the package you name. A new release of one package never moves
-another package's tag.
+Cargo fetches the repository and builds only the package you name and the kit packages it uses. A new release
+of one package never moves another package's tag.
 
 `awna-gate` is not a crate. A repository copies it in at a tag and sources the copy:
 

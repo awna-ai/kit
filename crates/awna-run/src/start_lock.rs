@@ -7,15 +7,15 @@
 #[cfg(target_vendor = "apple")]
 std::arch::global_asm!(
     ".ifndef _awna_run_start_lock_v1",
-    ".section __DATA,__data",
+    ".pushsection __DATA,__data",
     ".globl _awna_run_start_lock_v1",
     ".private_extern _awna_run_start_lock_v1",
     ".weak_definition _awna_run_start_lock_v1",
     ".p2align 2",
     "_awna_run_start_lock_v1:",
     ".long 0",
+    ".popsection",
     ".endif",
-    ".text",
 );
 
 // SAFETY: The assembly defines this symbol with the size, alignment and initial
