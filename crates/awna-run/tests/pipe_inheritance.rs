@@ -319,16 +319,13 @@ fn spawn_waits_for_unlock<F: FnOnce()>(hold: impl FnOnce() -> F) {
     let blocked = matches!(early_child, Err(mpsc::RecvTimeoutError::Timeout));
     unlock();
     let child = early_child.or_else(|_| started_rx.recv_timeout(Duration::from_secs(5)));
-    let status = child.map(|child| child.and_then(|mut child| child.wait()));
+    let status = child
+        .map(|child| child.and_then(|mut child| child.wait()))
+        .expect("the spawn stayed blocked after unlock");
     let neighbour = neighbour.join();
 
     neighbour.unwrap();
     assert!(ready, "the neighbour thread did not become ready");
-    assert!(
-        status
-            .expect("the spawn stayed blocked after unlock")
-            .unwrap()
-            .success()
-    );
+    assert!(status.unwrap().success());
     assert!(blocked, "the held lock did not block the spawn");
 }

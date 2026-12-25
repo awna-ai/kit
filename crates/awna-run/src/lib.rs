@@ -379,7 +379,8 @@ impl fmt::Debug for Ran {
 
 /// Starts a child under the same start lock as [`run`], without supervising it.
 /// For a host or package that needs to configure [`std::process::Command`] itself.
-/// An async command can use it too, for example tokio's `command.spawn_with(awna_run::spawn)`.
+/// tokio's `command.spawn_with(awna_run::spawn)` works too, in a build with
+/// `tokio_unstable`.
 pub fn spawn(command: &mut std::process::Command) -> io::Result<std::process::Child> {
     let _guard = start_lock::hold();
     command.spawn()
