@@ -62,6 +62,9 @@ pub(super) fn run_with_signal(
         command.current_dir(cwd);
     }
     let start_guard = crate::start_lock::hold();
+    if stopped(stop) {
+        return Ran::Stopped;
+    }
     let start = Instant::now();
     let spawned = command.spawn();
     drop(start_guard);

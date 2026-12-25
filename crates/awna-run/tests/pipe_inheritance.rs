@@ -22,6 +22,8 @@ thread_local! {
     static WINDOW: RefCell<Option<(Sender<()>, Receiver<()>)>> = const { RefCell::new(None) };
 }
 
+// Replaces the C library's pipe for this whole test binary: the statically linked
+// standard library resolves the symbol here first.
 #[unsafe(no_mangle)]
 extern "C" fn pipe(ends: *mut libc::c_int) -> libc::c_int {
     // SAFETY: RTLD_NEXT looks up the next definition of the NUL-terminated symbol.
@@ -108,6 +110,71 @@ fn keeps_output(launch: Launch, stderr: Stderr, expected: &[u8]) {
         assert!(
             started,
             "the neighbour never reported that its child started"
+        );
+    });
+}
+
+#[test]
+fn a_stop_during_the_wait_to_start_starts_nothing() {
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (opened_tx, opened_rx) = mpsc::channel();
+    let (close_tx, close_rx) = mpsc::channel();
+    let first = thread::spawn(move || {
+        WINDOW.with(|window| *window.borrow_mut() = Some((opened_tx, close_rx)));
+        run(
+            &Launch::new("/bin/echo").arg("hi"),
+            Stdin::Null,
+            Stdout::Capture { cap: 1024 },
+            Stderr::Null,
+            Kill::after(Duration::from_secs(30)),
+            None,
+            None,
+        )
+    });
+    opened_rx.recv_timeout(Duration::from_secs(10)).expect(
+        "the pipe override never reported opened; the inheritance window was not exercised",
+    );
+
+    let stop = AtomicBool::new(false);
+    let (started_tx, started_rx) = mpsc::channel();
+    thread::scope(|scope| {
+        let second = scope.spawn(|| {
+            let mut report_started = |pid| {
+                let _ = started_tx.send(pid);
+            };
+            run(
+                &Launch::new("/bin/sleep").arg("30"),
+                Stdin::Null,
+                Stdout::Null,
+                Stderr::Null,
+                Kill::after(Duration::from_secs(30)),
+                Some(&stop),
+                Some(Tick {
+                    every: Duration::from_secs(30),
+                    call: &mut report_started,
+                }),
+            )
+        });
+        thread::sleep(Duration::from_millis(500));
+        stop.store(true, Ordering::Relaxed);
+        let _ = close_tx.send(());
+        let first = first.join();
+        let second = second.join();
+
+        match first.expect("first thread panicked") {
+            Ran::Finished { status, stdout, .. } => {
+                assert!(status.success(), "first status: {status}");
+                assert_eq!(stdout, b"hi\n");
+            }
+            other => panic!("first must finish with its captured output, got {other:?}"),
+        }
+        let second = second.expect("second thread panicked");
+        assert!(matches!(second, Ran::Stopped), "{second:?}");
+        assert!(
+            started_rx.try_recv().is_err(),
+            "the stopped run's tick was called"
         );
     });
 }

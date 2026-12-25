@@ -28,13 +28,20 @@
 //!
 //! Only file descriptors opened close-on-exec stay out of the child. Rust opens its own
 //! descriptors that way, but a descriptor other host code opens without `O_CLOEXEC` is inherited.
-//! Runs in one process start one at a time because macOS cannot make a pipe and mark it
-//! close-on-exec in one step. The lock covers only children started through this copy of
-//! the crate. A child the host starts itself (or through another version of this crate)
-//! at the same moment can still inherit a run's pipe, and that run can end [`Ran::Unfinished`].
-//! A host avoids this by starting its children through [`run`].
 //! The child stays in the caller's session, so it can open the caller's controlling terminal
 //! if there is one.
+//!
+//! Runs in one process start one at a time on every platform because macOS cannot make a
+//! pipe and mark it close-on-exec in one step. A start blocked in the operating system
+//! (a program or folder on a mount that does not answer) delays every other start in the
+//! process. That wait is not counted by [`Kill::timeout`], and a stop is seen only when it
+//! ends. The lock covers only children started through this copy of the crate. A child
+//! started any other way at the same moment (by the host, another version of this crate,
+//! or another package, including others in this workspace) can inherit a run's pipes,
+//! and a run's child can inherit theirs. The run can then end [`Ran::Unfinished`] or wait
+//! for its timeout. The other process holds the pipe itself, so it could read or write
+//! what passes through it. A host that needs to rule this out starts all its children
+//! through [`run`].
 //!
 //! `O_NOFOLLOW` guards only the last path component; a link in a parent directory is followed.
 //! Input files must be regular files. Output files must also belong to the effective user,
